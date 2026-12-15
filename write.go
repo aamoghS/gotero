@@ -287,7 +287,8 @@ func (c *Client) UpdateItems(ctx context.Context, items []Item, opts ...WriteOpt
 // empty Tags, Collections and Relations are sent explicitly so they are cleared
 // too. The item's Version, or IfVersion when given, must still be the item's
 // current version; for this single-object write IfVersion names the item's
-// version, not the library's. It returns the version from the response.
+// version, not the library's. It returns the version from the response. An
+// item with no ItemType is refused, since sending it would wipe the item.
 func (c *Client) ReplaceItem(ctx context.Context, item Item, opts ...WriteOption) (int, error) {
 	if err := c.checkWritable(); err != nil {
 		return 0, err
@@ -298,6 +299,9 @@ func (c *Client) ReplaceItem(ctx context.Context, item Item, opts ...WriteOption
 	}
 	if err := checkKeys(d.Key); err != nil {
 		return 0, err
+	}
+	if d.ItemType == "" {
+		return 0, errors.New("zotero: item has no itemType, a replace would wipe it")
 	}
 	if v := writeVersion(opts); v > 0 {
 		d.Version = v
@@ -347,7 +351,8 @@ func (c *Client) UpdateCollection(ctx context.Context, col Collection) (int, err
 // Relations as {}, so both are cleared there. The collection's Version, or
 // IfVersion when given, must still be the collection's current version; for
 // this single-object write IfVersion names the collection's version, not the
-// library's. It returns the version from the response.
+// library's. It returns the version from the response. A collection with no
+// Name is refused, since sending it would wipe the collection.
 func (c *Client) ReplaceCollection(ctx context.Context, col Collection, opts ...WriteOption) (int, error) {
 	if err := c.checkWritable(); err != nil {
 		return 0, err
@@ -358,6 +363,9 @@ func (c *Client) ReplaceCollection(ctx context.Context, col Collection, opts ...
 	}
 	if err := checkKeys(d.Key); err != nil {
 		return 0, err
+	}
+	if d.Name == "" {
+		return 0, errors.New("zotero: collection has no name, a replace would wipe it")
 	}
 	if v := writeVersion(opts); v > 0 {
 		d.Version = v

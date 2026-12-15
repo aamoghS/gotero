@@ -322,6 +322,22 @@ func TestReplaceItemNeedsKeyAndVersionAndMaps412(t *testing.T) {
 	}
 }
 
+func TestReplaceRefusesDataThatWouldWipeTheObject(t *testing.T) {
+	rec := &recorder{}
+	env := newEnv(t, rec.wrap(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusNoContent) }))
+	ctx := t.Context()
+
+	if _, err := env.ReplaceItem(ctx, Item{Key: "ABCD2345", Version: 3}); err == nil {
+		t.Fatal("an item with no itemType must be refused")
+	}
+	if _, err := env.ReplaceCollection(ctx, Collection{Key: "SUB00001", Version: 3}); err == nil {
+		t.Fatal("a collection with no name must be refused")
+	}
+	if rec.count() != 0 {
+		t.Fatalf("refused replaces sent %d requests", rec.count())
+	}
+}
+
 func TestReplaceCollectionPutsFullDataAndClearsParent(t *testing.T) {
 	rec := &recorder{}
 	env := newEnv(t, rec.wrap(func(w http.ResponseWriter, r *http.Request) {
@@ -359,7 +375,7 @@ func TestReplaceCollectionChecksAndMaps412(t *testing.T) {
 	}))
 	ctx := t.Context()
 
-	if _, err := env.ReplaceCollection(ctx, Collection{Key: "SUB00001"}); !errors.Is(err, ErrPreconditionRequired) {
+	if _, err := env.ReplaceCollection(ctx, Collection{Key: "SUB00001", Data: CollectionData{Name: "x"}}); !errors.Is(err, ErrPreconditionRequired) {
 		t.Fatalf("no version: err = %v, want ErrPreconditionRequired", err)
 	}
 	if _, err := env.ReplaceCollection(ctx, Collection{Version: 2}); err == nil {
