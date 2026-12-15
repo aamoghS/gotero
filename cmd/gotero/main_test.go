@@ -167,6 +167,11 @@ func TestCommandsAgainstTheLocalAPI(t *testing.T) {
 		t.Fatalf("tags: %d %q %q", code, out, errs)
 	}
 
+	var tail, errb2 bytes.Buffer
+	if code := run(context.Background(), []string{"tags", "-local"}, &tail, &errb2); code != 0 || tail.String() != "sea\t4\n" {
+		t.Fatalf("global flag after the command: %d %q %q", code, tail.String(), errb2.String())
+	}
+
 	dir := t.TempDir()
 	code, out, errs = run1("export", "-output-dir", dir, "-concurrency", "2", "Papers")
 	if code != 0 || out != "downloaded 1, skipped 0, failed 0\n" {
