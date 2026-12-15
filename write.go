@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/url"
 	"slices"
@@ -27,10 +28,10 @@ type WriteFailure struct {
 // WriteResult merges the responses of every chunk of a multi-object write.
 // Map keys are indexes into the slice passed to the call.
 type WriteResult struct {
-	Successful          map[string]json.RawMessage
-	Success             map[string]string
-	Unchanged           map[string]string
-	Failed              map[string]WriteFailure
+	Successful          map[int]json.RawMessage
+	Success             map[int]string
+	Unchanged           map[int]string
+	Failed              map[int]WriteFailure
 	LastModifiedVersion int
 }
 
@@ -40,25 +41,20 @@ func (r WriteResult) Err() error {
 	if len(r.Failed) == 0 {
 		return nil
 	}
-	idx := make([]string, 0, len(r.Failed))
-	for i := range r.Failed {
-		idx = append(idx, i)
-	}
-	slices.SortFunc(idx, func(a, b string) int { return atoiOr(a, 0) - atoiOr(b, 0) })
-	errs := make([]error, 0, len(idx))
-	for _, i := range idx {
+	errs := make([]error, 0, len(r.Failed))
+	for _, i := range slices.Sorted(maps.Keys(r.Failed)) {
 		f := r.Failed[i]
-		errs = append(errs, fmt.Errorf("zotero: object %s (key %q) rejected: %d %s", i, f.Key, f.Code, f.Message))
+		errs = append(errs, fmt.Errorf("zotero: object %d (key %q) rejected: %d %s", i, f.Key, f.Code, f.Message))
 	}
 	return errors.Join(errs...)
 }
 
 func newWriteResult() WriteResult {
 	return WriteResult{
-		Successful: map[string]json.RawMessage{},
-		Success:    map[string]string{},
-		Unchanged:  map[string]string{},
-		Failed:     map[string]WriteFailure{},
+		Successful: map[int]json.RawMessage{},
+		Success:    map[int]string{},
+		Unchanged:  map[int]string{},
+		Failed:     map[int]WriteFailure{},
 	}
 }
 
@@ -69,24 +65,48 @@ type writeResponse struct {
 	Failed     map[string]WriteFailure    `json:"failed"`
 }
 
-func (r *WriteResult) merge(resp writeResponse, offset int) {
-	shift := func(k string) string {
-		if n, err := strconv.Atoi(k); err == nil {
-			return strconv.Itoa(n + offset)
+// merge adds one chunk's response to r. The server numbers objects within the
+// chunk; offset turns that into an index into the caller's slice. Keys that
+// are not numbers are rejected here, so the rest of the package only sees ints.
+func (r *WriteResult) merge(resp writeResponse, offset int) error {
+	return errors.Join(
+		mergeIndexed(r.Successful, resp.Successful, offset),
+		mergeIndexed(r.Success, resp.Success, offset),
+		mergeIndexed(r.Unchanged, resp.Unchanged, offset),
+		mergeIndexed(r.Failed, resp.Failed, offset),
+	)
+}
+
+func mergeIndexed[V any](dst map[int]V, src map[string]V, offset int) error {
+	var errs []error
+	for k, v := range src {
+		n, err := strconv.Atoi(k)
+		if err != nil || n < 0 {
+			errs = append(errs, fmt.Errorf("zotero: write result has unexpected object index %q", k))
+			continue
 		}
-		return k
+		dst[n+offset] = v
 	}
-	for k, v := range resp.Successful {
-		r.Successful[shift(k)] = v
-	}
-	for k, v := range resp.Success {
-		r.Success[shift(k)] = v
-	}
-	for k, v := range resp.Unchanged {
-		r.Unchanged[shift(k)] = v
-	}
-	for k, v := range resp.Failed {
-		r.Failed[shift(k)] = v
+	return errors.Join(errs...)
+}
+
+// remap renames result indexes through orig, where orig[i] is the caller's
+// index of the object that was sent at position i.
+func (r WriteResult) remap(orig []int) WriteResult {
+	out := newWriteResult()
+	out.LastModifiedVersion = r.LastModifiedVersion
+	remapIndexed(out.Successful, r.Successful, orig)
+	remapIndexed(out.Success, r.Success, orig)
+	remapIndexed(out.Unchanged, r.Unchanged, orig)
+	remapIndexed(out.Failed, r.Failed, orig)
+	return out
+}
+
+func remapIndexed[V any](dst, src map[int]V, orig []int) {
+	for i, v := range src {
+		if i >= 0 && i < len(orig) {
+			dst[orig[i]] = v
+		}
 	}
 }
 
@@ -157,9 +177,12 @@ func (c *Client) writeObjects(ctx context.Context, path string, objs []json.RawM
 		if err != nil {
 			return res, err
 		}
-		res.merge(resp, offset)
+		mergeErr := res.merge(resp, offset)
 		offset += len(chunk)
 		res.LastModifiedVersion = m.LastModifiedVersion
+		if mergeErr != nil {
+			return res, mergeErr
+		}
 		if version > 0 && m.LastModifiedVersion > 0 {
 			version = m.LastModifiedVersion
 		}
@@ -331,9 +354,10 @@ func (c *Client) RemoveFromCollection(ctx context.Context, collectionKey string,
 	})
 }
 
-// AddTags adds tags to every item, skipping tags an item already has.
-func (c *Client) AddTags(ctx context.Context, items []Item, tags ...string) (WriteResult, error) {
-	return c.patchItems(ctx, items, nil, func(it Item) (map[string]any, bool) {
+// AddTags adds tags to every item, skipping tags an item already has. Items that
+// need no change are not sent and appear in no map of the WriteResult.
+func (c *Client) AddTags(ctx context.Context, items []Item, tags []string, opts ...WriteOption) (WriteResult, error) {
+	return c.patchItems(ctx, items, opts, func(it Item) (map[string]any, bool) {
 		merged := slices.Clone(it.Data.Tags)
 		for _, name := range tags {
 			if !slices.ContainsFunc(merged, func(t Tag) bool { return t.Tag == name }) {
@@ -345,10 +369,15 @@ func (c *Client) AddTags(ctx context.Context, items []Item, tags ...string) (Wri
 }
 
 // patchItems sends a partial update, key and version plus one changed
-// property, for each item that edit reports a change for.
+// property, for each item that edit reports a change for. Items that need no
+// change are dropped before sending, so the result's indexes are mapped back to
+// positions in items.
 func (c *Client) patchItems(ctx context.Context, items []Item, opts []WriteOption, edit func(Item) (map[string]any, bool)) (WriteResult, error) {
-	var changed []map[string]any
-	for _, it := range items {
+	var (
+		changed []map[string]any
+		orig    []int
+	)
+	for i, it := range items {
 		fields, ok := edit(it)
 		if !ok {
 			continue
@@ -356,12 +385,14 @@ func (c *Client) patchItems(ctx context.Context, items []Item, opts []WriteOptio
 		d := itemWithIdentity(it)
 		fields["key"], fields["version"] = d.Key, d.Version
 		changed = append(changed, fields)
+		orig = append(orig, i)
 	}
 	objs, err := marshalAll(changed)
 	if err != nil {
 		return WriteResult{}, err
 	}
-	return c.writeObjects(ctx, c.path("items"), objs, writeVersion(opts), false)
+	res, err := c.writeObjects(ctx, c.path("items"), objs, writeVersion(opts), false)
+	return res.remap(orig), err
 }
 
 // SetFullText stores indexed full text for an attachment item.

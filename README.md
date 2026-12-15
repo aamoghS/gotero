@@ -71,7 +71,7 @@ item.Data.Title = "Corrected title"
 version, err := c.UpdateItem(ctx, item) // sends If-Unmodified-Since-Version
 ```
 
-Writes are split at 50 objects per request, and the indexes in `WriteResult` refer to your original slice. Creates carry a `Zotero-Write-Token`, so a retried request cannot create duplicates. A stale version returns an error that matches `gotero.ErrPreconditionFailed`. Pass `gotero.IfVersion(n)` to make a bulk write conditional on the library version.
+Writes are split at 50 objects per request. `WriteResult` maps the `int` index of each object in your slice to its outcome (`res.Success[0]`, `res.Failed[3]`), whatever chunk it travelled in. `AddToCollection`, `RemoveFromCollection` and `AddTags` skip items that need no change, and those appear in no map. Creates carry a `Zotero-Write-Token`, so a retried request cannot create duplicates. A stale version returns an error that matches `gotero.ErrPreconditionFailed`. Pass `gotero.IfVersion(n)` to make a bulk write conditional on the library version.
 
 ### Upload files
 

@@ -58,15 +58,18 @@ func TestCreateItemsChunksAtFiftyAndCorrectsIndexes(t *testing.T) {
 	if len(res.Success) != 119 || len(res.Successful) != 119 {
 		t.Fatalf("merged %d successes and %d bodies, want 119", len(res.Success), len(res.Successful))
 	}
-	for _, c := range []struct{ idx, key string }{{"0", "C1I0"}, {"49", "C1I49"}, {"50", "C2I0"}, {"52", "C2I2"}, {"100", "C3I0"}, {"119", "C3I19"}} {
+	for _, c := range []struct {
+		idx int
+		key string
+	}{{0, "C1I0"}, {49, "C1I49"}, {50, "C2I0"}, {52, "C2I2"}, {100, "C3I0"}, {119, "C3I19"}} {
 		if res.Success[c.idx] != c.key {
-			t.Errorf("Success[%s] = %q, want %q", c.idx, res.Success[c.idx], c.key)
+			t.Errorf("Success[%d] = %q, want %q", c.idx, res.Success[c.idx], c.key)
 		}
 	}
-	if _, ok := res.Success["51"]; ok {
+	if _, ok := res.Success[51]; ok {
 		t.Error("index 51 failed and must not be in Success")
 	}
-	if f, ok := res.Failed["51"]; !ok || f.Code != 400 || f.Message != "bad item" || len(res.Failed) != 1 {
+	if f, ok := res.Failed[51]; !ok || f.Code != 400 || f.Message != "bad item" || len(res.Failed) != 1 {
 		t.Fatalf("Failed = %+v, want one failure at index 51", res.Failed)
 	}
 	if res.LastModifiedVersion != 103 {
@@ -398,7 +401,7 @@ func TestAddTagsMergesWithoutDuplicates(t *testing.T) {
 	rec := &recorder{}
 	env := newEnv(t, rec.wrap(func(w http.ResponseWriter, r *http.Request) { okWrite(w, 1, 12) }))
 	it := readItem(t, "AAAA0001", 3, nil, "old")
-	if _, err := env.AddTags(t.Context(), []Item{it}, "old", "new"); err != nil {
+	if _, err := env.AddTags(t.Context(), []Item{it}, []string{"old", "new"}); err != nil {
 		t.Fatal(err)
 	}
 	tags, _ := json.Marshal(bodyArray(t, rec.all()[0])[0]["tags"])
@@ -453,7 +456,7 @@ func TestLocalModeRefusesEveryWrite(t *testing.T) {
 		"DeleteCollections":    func() error { _, err := env.DeleteCollections(ctx, []string{"A"}); return err },
 		"AddToCollection":      func() error { _, err := env.AddToCollection(ctx, "C", []Item{item}); return err },
 		"RemoveFromCollection": func() error { _, err := env.RemoveFromCollection(ctx, "C", []Item{item}); return err },
-		"AddTags":              func() error { _, err := env.AddTags(ctx, []Item{item}, "t"); return err },
+		"AddTags":              func() error { _, err := env.AddTags(ctx, []Item{item}, []string{"t"}); return err },
 		"DeleteTags":           func() error { _, err := env.DeleteTags(ctx, []string{"t"}); return err },
 		"CreateSearches":       func() error { _, err := env.CreateSearches(ctx, []SearchData{{Name: "s"}}); return err },
 		"DeleteSearches":       func() error { _, err := env.DeleteSearches(ctx, []string{"A"}); return err },
@@ -469,5 +472,71 @@ func TestLocalModeRefusesEveryWrite(t *testing.T) {
 	}
 	if _, err := env.Items(nil).Page(ctx); err != nil {
 		t.Fatalf("reads must still work in local mode: %v", err)
+	}
+}
+
+func TestPatchResultIndexesPointIntoTheCallersSlice(t *testing.T) {
+	// A and C already have what the call asks for, so only B and D are sent.
+	items := []Item{
+		readItem(t, "AAAA0001", 3, []string{"COLL0001"}),
+		readItem(t, "BBBB0002", 4, nil),
+		readItem(t, "CCCC0003", 5, []string{"COLL0001"}),
+		readItem(t, "DDDD0004", 6, nil),
+	}
+	rec := &recorder{}
+	env := newEnv(t, rec.wrap(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Last-Modified-Version", "12")
+		writeJSON(w, 200, map[string]any{
+			"success":    map[string]string{"0": "BBBB0002"},
+			"successful": map[string]any{"0": map[string]any{"key": "BBBB0002"}},
+			"failed":     map[string]any{"1": map[string]any{"key": "DDDD0004", "code": 412, "message": "stale"}},
+		})
+	}))
+
+	res, err := env.AddToCollection(t.Context(), "COLL0001", items)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sent := bodyArray(t, rec.all()[0]); len(sent) != 2 {
+		t.Fatalf("sent %d objects, want 2", len(sent))
+	}
+	if len(res.Success) != 1 || res.Success[1] != "BBBB0002" {
+		t.Fatalf("Success = %v, want B (items[1]) at index 1", res.Success)
+	}
+	if _, ok := res.Successful[1]; !ok || len(res.Successful) != 1 {
+		t.Fatalf("Successful = %v, want index 1", res.Successful)
+	}
+	if f, ok := res.Failed[3]; !ok || f.Key != "DDDD0004" || len(res.Failed) != 1 {
+		t.Fatalf("Failed = %v, want D (items[3]) at index 3", res.Failed)
+	}
+	if err := res.Err(); err == nil || !strings.Contains(err.Error(), "object 3") {
+		t.Fatalf("Err() = %v, want it to name object 3", err)
+	}
+	if res.LastModifiedVersion != 12 {
+		t.Fatalf("LastModifiedVersion = %d", res.LastModifiedVersion)
+	}
+}
+
+func TestAddTagsHonorsIfVersion(t *testing.T) {
+	rec := &recorder{}
+	env := newEnv(t, rec.wrap(func(w http.ResponseWriter, r *http.Request) { okWrite(w, 1, 12) }))
+	if _, err := env.AddTags(t.Context(), []Item{readItem(t, "AAAA0001", 3, nil)}, []string{"x"}, IfVersion(9)); err != nil {
+		t.Fatal(err)
+	}
+	if got := rec.all()[0].Header.Get("If-Unmodified-Since-Version"); got != "9" {
+		t.Fatalf("version header %q, want 9", got)
+	}
+}
+
+func TestWriteResultRejectsNonNumericIndexes(t *testing.T) {
+	env := newEnv(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, 200, map[string]any{"success": map[string]string{"0": "AAAA0001", "x": "BBBB0002"}})
+	}))
+	res, err := env.CreateItems(t.Context(), newItems(2))
+	if err == nil || !strings.Contains(err.Error(), `"x"`) {
+		t.Fatalf("err = %v, want one naming the bad index", err)
+	}
+	if res.Success[0] != "AAAA0001" {
+		t.Fatalf("valid indexes were lost: %v", res.Success)
 	}
 }

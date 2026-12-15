@@ -125,7 +125,7 @@ func (c *Client) UploadAttachments(ctx context.Context, paths []string, parentKe
 	for range min(c.concurrency, len(files)) {
 		wg.Go(func() {
 			for i := range indexes {
-				key, ok := created.Success[strconv.Itoa(i)]
+				key, ok := created.Success[i]
 				if !ok {
 					outcomes[i].err = createFailure(created, i, createErr)
 					continue
@@ -155,7 +155,7 @@ func (c *Client) UploadAttachments(ctx context.Context, paths []string, parentKe
 }
 
 func createFailure(created WriteResult, i int, err error) error {
-	if f, ok := created.Failed[strconv.Itoa(i)]; ok {
+	if f, ok := created.Failed[i]; ok {
 		return fmt.Errorf("zotero: create attachment item: %d %s", f.Code, f.Message)
 	}
 	if err != nil {
