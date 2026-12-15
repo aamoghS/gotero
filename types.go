@@ -227,6 +227,21 @@ type Creator struct {
 	Name        string `json:"name,omitempty"`
 }
 
+// MarshalJSON writes firstName and lastName even when empty, because Zotero
+// expects both for a two-field name such as Plato with no first name. A
+// creator with Name set is a single-field name and omits them.
+func (c Creator) MarshalJSON() ([]byte, error) {
+	if c.Name != "" {
+		type single Creator
+		return json.Marshal(single(c))
+	}
+	return json.Marshal(struct {
+		CreatorType string `json:"creatorType"`
+		FirstName   string `json:"firstName"`
+		LastName    string `json:"lastName"`
+	}{c.CreatorType, c.FirstName, c.LastName})
+}
+
 // Tag is a tag on an item. Type 1 marks an automatic tag.
 type Tag struct {
 	Tag  string `json:"tag"`

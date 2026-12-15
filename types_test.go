@@ -309,3 +309,28 @@ func TestClearEmptiesTypedAndUntypedFieldsOfAHandBuiltItem(t *testing.T) {
 		t.Fatalf("got  %s\nwant %v", out, want)
 	}
 }
+
+func TestCreatorWritesBothNameFieldsUnlessItIsASingleFieldName(t *testing.T) {
+	tests := []struct {
+		name string
+		in   Creator
+		want string
+	}{
+		{"mononym in lastName", Creator{CreatorType: "author", LastName: "Plato"}, `{"creatorType":"author","firstName":"","lastName":"Plato"}`},
+		{"empty first and last", Creator{CreatorType: "editor"}, `{"creatorType":"editor","firstName":"","lastName":""}`},
+		{"two fields", Creator{CreatorType: "author", FirstName: "Ada", LastName: "Lovelace"}, `{"creatorType":"author","firstName":"Ada","lastName":"Lovelace"}`},
+		{"single field", Creator{CreatorType: "editor", Name: "WHO"}, `{"creatorType":"editor","name":"WHO"}`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			b, err := json.Marshal(tt.in)
+			if err != nil || string(b) != tt.want {
+				t.Fatalf("got %s, %v; want %s", b, err, tt.want)
+			}
+			var back Creator
+			if err := json.Unmarshal(b, &back); err != nil || back != tt.in {
+				t.Fatalf("round trip gave %+v, %v", back, err)
+			}
+		})
+	}
+}
