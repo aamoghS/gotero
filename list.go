@@ -33,7 +33,6 @@ type Page[T any] struct {
 	Items               []T
 	TotalResults        int // -1 when the server sent no Total-Results header
 	LastModifiedVersion int
-	Next                string // URL of the next page, empty on the last page
 }
 
 func newList[T any](c *Client, path string, p *Params) List[T] {
@@ -55,7 +54,7 @@ func (l List[T]) Page(ctx context.Context) (Page[T], error) {
 	if err != nil {
 		return Page[T]{}, err
 	}
-	return Page[T]{Items: items, TotalResults: raw.TotalResults, LastModifiedVersion: raw.LastModifiedVersion, Next: raw.Next}, nil
+	return Page[T]{Items: items, TotalResults: raw.TotalResults, LastModifiedVersion: raw.LastModifiedVersion}, nil
 }
 
 // All yields every item in order. It fetches the first page, then the rest in

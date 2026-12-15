@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -106,7 +107,7 @@ func TestPageReturnsOnePageWithTotals(t *testing.T) {
 	if !slices.Equal(keysOf(page.Items), []string{"K3", "K4", "K5"}) {
 		t.Fatalf("items %v", keysOf(page.Items))
 	}
-	if page.TotalResults != 7 || page.LastModifiedVersion != 42 || page.Next == "" {
+	if page.TotalResults != 7 || page.LastModifiedVersion != 42 {
 		t.Fatalf("page metadata %+v", page)
 	}
 	if len(srv.startsSeen()) != 1 {
@@ -471,5 +472,11 @@ func TestParallelPaginationContinuesPastAStaleTotal(t *testing.T) {
 	}
 	if want := []string{"K0", "K1", "K2", "K3", "K4", "K5", "K6"}; !slices.Equal(got, want) {
 		t.Fatalf("items %v, want %v: the library grew past the first Total-Results", got, want)
+	}
+}
+
+func TestPageDoesNotExposeTheNextURL(t *testing.T) {
+	if _, ok := reflect.TypeFor[Page[Item]]().FieldByName("Next"); ok {
+		t.Fatal("Page.Next is public API nothing consumes; the next link is internal to pagination")
 	}
 }
