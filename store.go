@@ -30,6 +30,63 @@ const (
 // dumps into one folder do not lose each other's entries.
 var manifestMu sync.Mutex
 
+// attachmentLocks serializes concurrent downloads of the same attachment key
+// into the same directory in this process, so two callers do not both treat it
+// as new and leave a duplicate file behind.
+var attachmentLocks keyLocks
+
+type attachmentLockKey struct {
+	dir string
+	key string
+}
+
+type keyLockEntry struct {
+	ch   chan struct{}
+	refs int
+}
+
+type keyLocks struct {
+	mu      sync.Mutex
+	entries map[attachmentLockKey]*keyLockEntry
+}
+
+func (l *keyLocks) lock(ctx context.Context, key attachmentLockKey) (func(), error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	l.mu.Lock()
+	if l.entries == nil {
+		l.entries = map[attachmentLockKey]*keyLockEntry{}
+	}
+	e, ok := l.entries[key]
+	if !ok {
+		e = &keyLockEntry{ch: make(chan struct{}, 1)}
+		l.entries[key] = e
+	}
+	e.refs++
+	l.mu.Unlock()
+
+	release := func() {
+		l.mu.Lock()
+		e.refs--
+		if e.refs == 0 {
+			delete(l.entries, key)
+		}
+		l.mu.Unlock()
+	}
+
+	select {
+	case e.ch <- struct{}{}:
+		return func() {
+			<-e.ch
+			release()
+		}, nil
+	case <-ctx.Done():
+		release()
+		return nil, ctx.Err()
+	}
+}
+
 // fileStore is an output directory that downloads are written into. Every
 // operation goes through an os.Root, so neither a ".." in a name nor a symlink
 // inside the directory can lead a write outside it.
@@ -144,10 +201,35 @@ type claimResult struct {
 // holds, and a file that already has the right content is reused instead of
 // duplicated. A new name is reserved with O_EXCL, so concurrent callers, even
 // ones with separate stores, are never handed the same name.
+func (f *folder) lockKey(key string) attachmentLockKey {
+	dir := filepath.Join(f.s.base, f.rel)
+	if abs, err := filepath.Abs(dir); err == nil {
+		dir = abs
+	}
+	if real, err := filepath.EvalSymlinks(dir); err == nil {
+		dir = real
+	}
+	return attachmentLockKey{dir: dir, key: key}
+}
+
 func (f *folder) claim(key, want, sum string) (claimResult, error) {
 	f.mu.Lock()
 	own, ok := f.files[key]
 	f.mu.Unlock()
+	if !ok {
+		manifestMu.Lock()
+		m := readManifest(f.s.root, f.rel)
+		manifestMu.Unlock()
+		if name, found := m[key]; found {
+			f.mu.Lock()
+			if _, exists := f.files[key]; !exists {
+				f.files[key] = name
+				f.owner[strings.ToLower(name)] = key
+			}
+			own, ok = f.files[key]
+			f.mu.Unlock()
+		}
+	}
 	if ok {
 		if sum != "" && f.s.sum(filepath.Join(f.rel, own)) == sum {
 			f.mu.Lock()

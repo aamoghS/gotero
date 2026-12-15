@@ -137,6 +137,11 @@ func (c *Client) download(ctx context.Context, s *fileStore, rel string, att Ite
 	if err != nil {
 		return "", false, err
 	}
+	unlock, err := attachmentLocks.lock(ctx, f.lockKey(att.Key))
+	if err != nil {
+		return "", false, err
+	}
+	defer unlock()
 	sum := comparableSum(att.Data)
 	cl, err := f.claim(att.Key, attachmentName(att), sum)
 	if err != nil {

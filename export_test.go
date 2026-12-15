@@ -685,6 +685,82 @@ func TestConcurrentDumpsWithTheSameFilenameKeepEveryFile(t *testing.T) {
 	}
 }
 
+func TestConcurrentDumpsOfSameAttachmentDoNotDuplicateFiles(t *testing.T) {
+	lib := newFakeLibrary(t)
+	lib.addAttachment("ATT00001", "", "paper.pdf", "imported_file", "same content")
+	lib.onStorage = func() { time.Sleep(25 * time.Millisecond) }
+	env := newEnv(t, lib.mux)
+	dir := t.TempDir()
+
+	var (
+		wg    sync.WaitGroup
+		mu    sync.Mutex
+		paths []string
+	)
+	for range 4 {
+		wg.Go(func() {
+			p, err := env.Dump(t.Context(), "ATT00001", dir)
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			mu.Lock()
+			paths = append(paths, p)
+			mu.Unlock()
+		})
+	}
+	wg.Wait()
+
+	wantPath := filepath.Join(dir, "paper.pdf")
+	for _, p := range paths {
+		if p != wantPath {
+			t.Fatalf("concurrent Dump returned %q, want %q", p, wantPath)
+		}
+	}
+	if got := listNames(t, dir); !slices.Equal(got, []string{manifestName, "paper.pdf"}) {
+		t.Fatalf("folder left %v, want only manifest and paper.pdf", got)
+	}
+	if readFile(t, dir, "paper.pdf") != "same content" {
+		t.Fatal("paper.pdf has the wrong content")
+	}
+	if m := readManifest(mustOpenRoot(t, dir), "."); m["ATT00001"] != "paper.pdf" {
+		t.Fatalf("manifest = %v, want ATT00001 -> paper.pdf", m)
+	}
+	if hits := lib.hits("ATT00001"); hits != 1 {
+		t.Fatalf("file endpoint hit %d times, want 1", hits)
+	}
+}
+
+func TestConcurrentExportsOfSameAttachmentWithoutChecksumDoNotDuplicateFiles(t *testing.T) {
+	lib := &liveLibrary{}
+	lib.setAdvertised("ATT00001", "paper.pdf", "same content", "")
+	env := newEnv(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/file") {
+			time.Sleep(25 * time.Millisecond)
+		}
+		lib.ServeHTTP(w, r)
+	}))
+	out := t.TempDir()
+
+	var wg sync.WaitGroup
+	for range 3 {
+		wg.Go(func() {
+			if _, err := env.ExportCollection(t.Context(), "Papers", out, ExportOptions{Concurrency: 2}); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	wg.Wait()
+
+	papers := filepath.Join(out, "Papers")
+	if got := listNames(t, papers); !slices.Equal(got, []string{manifestName, "paper.pdf"}) {
+		t.Fatalf("folder left %v, want only manifest and paper.pdf", got)
+	}
+	if m := readManifest(mustOpenRoot(t, papers), "."); m["ATT00001"] != "paper.pdf" {
+		t.Fatalf("manifest = %v, want ATT00001 -> paper.pdf", m)
+	}
+}
+
 func mustOpenRoot(t *testing.T, dir string) *os.Root {
 	t.Helper()
 	r, err := os.OpenRoot(dir)

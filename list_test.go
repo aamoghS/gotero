@@ -457,6 +457,33 @@ func TestSequentialPaginationStopsWhenStartDoesNotAdvance(t *testing.T) {
 	}
 }
 
+func TestParallelPaginationStopsWhenStartDoesNotAdvance(t *testing.T) {
+	for _, tt := range []struct {
+		name      string
+		start     int
+		nextStart int
+		wantKeys  []string
+	}{
+		{"repeated", 0, 0, []string{"K0", "K1", "K2"}},
+		{"backward", 3, 0, []string{"K3", "K4", "K5"}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			h := &hostileServer{n: 9, total: "9"}
+			h.next = func(r *http.Request, start, end int) string {
+				return fmt.Sprintf("http://x%s?start=%d&limit=3", r.URL.Path, tt.nextStart)
+			}
+			env := newEnv(t, h, WithConcurrency(4))
+			got, err := collectKeys(t, env, &Params{Start: tt.start, Limit: 3})
+			if err == nil || !strings.Contains(err.Error(), "advance") {
+				t.Fatalf("err = %v, want an error about a next link that does not advance", err)
+			}
+			if !slices.Equal(got, tt.wantKeys) || len(h.requests()) != 1 {
+				t.Fatalf("items %v after %d requests, want only the first page", got, len(h.requests()))
+			}
+		})
+	}
+}
+
 func TestParallelPaginationContinuesPastAStaleTotal(t *testing.T) {
 	h := &hostileServer{n: 7, total: "4"}
 	h.next = func(r *http.Request, start, end int) string {

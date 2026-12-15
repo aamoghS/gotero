@@ -275,6 +275,9 @@ func plannedStarts(first rawPage, cur int) (starts []int, step int, err error) {
 	if err != nil {
 		return nil, 0, err
 	}
+	if next <= cur {
+		return nil, 0, fmt.Errorf("zotero: next link does not advance past start=%d", cur)
+	}
 	step = limit
 	if step == 0 {
 		step = next - cur
