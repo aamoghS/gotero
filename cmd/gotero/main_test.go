@@ -1,0 +1,185 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/aamoghS/gotero/v3"
+)
+
+func TestResolveLibrary(t *testing.T) {
+	tests := []struct {
+		name                     string
+		user, group              string
+		userSet, groupSet, local bool
+		want                     gotero.Library
+		wantErr                  bool
+	}{
+		{name: "user", user: "1", want: gotero.Library{Type: gotero.UserLibrary, ID: "1"}},
+		{name: "group", group: "2", want: gotero.Library{Type: gotero.GroupLibrary, ID: "2"}},
+		{name: "explicit group beats env user", user: "1", group: "2", groupSet: true, want: gotero.Library{Type: gotero.GroupLibrary, ID: "2"}},
+		{name: "explicit user beats env group", user: "1", group: "2", userSet: true, want: gotero.Library{Type: gotero.UserLibrary, ID: "1"}},
+		{name: "both explicit", user: "1", group: "2", userSet: true, groupSet: true, wantErr: true},
+		{name: "both from env", user: "1", group: "2", wantErr: true},
+		{name: "neither", wantErr: true},
+		{name: "local needs no id", local: true, want: gotero.Library{Type: gotero.UserLibrary, ID: "0"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := resolveLibrary(tt.user, tt.group, tt.userSet, tt.groupSet, tt.local)
+			if (err != nil) != tt.wantErr || got != tt.want {
+				t.Fatalf("got %+v, %v", got, err)
+			}
+		})
+	}
+}
+
+func TestUsageNeverPrintsTheAPIKey(t *testing.T) {
+	t.Setenv("ZOTERO_API_KEY", "env-secret-key")
+	var out, errb bytes.Buffer
+	if code := run(t.Context(), []string{"-api-key", "flag-secret-key", "-h"}, &out, &errb); code != 0 {
+		t.Fatalf("exit %d", code)
+	}
+	if s := errb.String() + out.String(); strings.Contains(s, "secret-key") || !strings.Contains(s, "-api-key") {
+		t.Fatalf("help output:\n%s", s)
+	}
+	errb.Reset()
+	if code := run(t.Context(), []string{"export", "-h"}, &out, &errb); code != 0 || strings.Contains(errb.String(), "secret-key") {
+		t.Fatalf("export -h: exit %d\n%s", code, errb.String())
+	}
+}
+
+func TestUsageErrors(t *testing.T) {
+	tests := [][]string{
+		nil,
+		{"nope"},
+		{"-user", "1", "export"},
+		{"-user", "1", "upload"},
+		{"-user", "1", "items", "-format", "xml"},
+		{"-user", "1", "tags", "extra"},
+		{"-user", "1", "-bogus", "tags"},
+	}
+	for _, args := range tests {
+		var out, errb bytes.Buffer
+		if code := run(t.Context(), args, &out, &errb); code != 2 {
+			t.Errorf("run(%v) = %d, want 2; stderr: %s", args, code, errb.String())
+		}
+	}
+}
+
+func TestMissingLibraryIsReportedBeforeAnyRequest(t *testing.T) {
+	t.Setenv("ZOTERO_USER_ID", "")
+	t.Setenv("ZOTERO_GROUP_ID", "")
+	var out, errb bytes.Buffer
+	if code := run(t.Context(), []string{"tags"}, &out, &errb); code != 1 || !strings.Contains(errb.String(), "-user or -group") {
+		t.Fatalf("exit %d: %s", code, errb.String())
+	}
+}
+
+// localZotero serves a tiny library on the desktop local API port.
+func localZotero(t *testing.T) *http.ServeMux {
+	t.Helper()
+	ln, err := net.Listen("tcp", "localhost:23119")
+	if err != nil {
+		t.Skipf("local API port is busy: %v", err)
+	}
+	mux := http.NewServeMux()
+	srv := &httptest.Server{Listener: ln, Config: &http.Server{Handler: mux}}
+	srv.Start()
+	t.Cleanup(srv.Close)
+	return mux
+}
+
+func jsonReply(w http.ResponseWriter, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+func TestCommandsAgainstTheLocalAPI(t *testing.T) {
+	mux := localZotero(t)
+	var itemQuery string
+	mux.HandleFunc("GET /api/users/0/collections", func(w http.ResponseWriter, r *http.Request) {
+		col := func(key, name, parent string, n int) map[string]any {
+			var p any = false
+			if parent != "" {
+				p = parent
+			}
+			return map[string]any{"key": key, "meta": map[string]any{"numItems": n}, "data": map[string]any{"key": key, "name": name, "parentCollection": p}}
+		}
+		jsonReply(w, []any{col("SUB00001", "Sub", "ROOT0001", 1), col("ROOT0001", "Papers", "", 2)})
+	})
+	mux.HandleFunc("GET /api/users/0/items", func(w http.ResponseWriter, r *http.Request) {
+		itemQuery = r.URL.RawQuery
+		if f := r.URL.Query().Get("format"); f == "bibtex" {
+			fmt.Fprint(w, "@book{a}\n")
+			return
+		}
+		jsonReply(w, []any{map[string]any{"key": "ABCD2345", "version": 3, "data": map[string]any{"key": "ABCD2345", "itemType": "book", "title": "Ocean", "publisher": "P"}}})
+	})
+	mux.HandleFunc("GET /api/users/0/tags", func(w http.ResponseWriter, r *http.Request) {
+		jsonReply(w, []any{map[string]any{"tag": "sea", "meta": map[string]any{"numItems": 4}}})
+	})
+	mux.HandleFunc("GET /api/users/0/collections/ROOT0001/items/top", func(w http.ResponseWriter, r *http.Request) {
+		jsonReply(w, []any{map[string]any{"key": "ATT00001", "data": map[string]any{
+			"key": "ATT00001", "itemType": "attachment", "linkMode": "imported_file", "contentType": "application/pdf", "filename": "a.pdf",
+		}}})
+	})
+	mux.HandleFunc("GET /api/users/0/collections/SUB00001/items/top", func(w http.ResponseWriter, r *http.Request) { jsonReply(w, []any{}) })
+	mux.HandleFunc("GET /api/users/0/items/ATT00001/file", func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, "%PDF-fake") })
+
+	run1 := func(args ...string) (int, string, string) {
+		var out, errb bytes.Buffer
+		code := run(context.Background(), append([]string{"-local"}, args...), &out, &errb)
+		return code, out.String(), errb.String()
+	}
+
+	code, out, errs := run1("collections")
+	if code != 0 || out != "Papers  ROOT0001  (2 items)\n  Sub  SUB00001  (1 items)\n" {
+		t.Fatalf("collections: %d %q %q", code, out, errs)
+	}
+
+	code, out, errs = run1("items", "-q", "ocean", "-tag", "a", "-tag", "b", "-type", "book", "-limit", "5")
+	if code != 0 || !strings.Contains(out, `"title": "Ocean"`) || !strings.Contains(out, `"publisher": "P"`) {
+		t.Fatalf("items: %d %q %q", code, out, errs)
+	}
+	for _, want := range []string{"q=ocean", "tag=a", "tag=b", "itemType=book", "limit=5"} {
+		if !strings.Contains(itemQuery, want) {
+			t.Errorf("items query %q lacks %q", itemQuery, want)
+		}
+	}
+
+	code, out, errs = run1("items", "-format", "bibtex", "-all")
+	if code != 0 || out != "@book{a}\n" {
+		t.Fatalf("items bibtex: %d %q %q", code, out, errs)
+	}
+
+	code, out, errs = run1("tags")
+	if code != 0 || out != "sea\t4\n" {
+		t.Fatalf("tags: %d %q %q", code, out, errs)
+	}
+
+	dir := t.TempDir()
+	code, out, errs = run1("export", "-output-dir", dir, "-concurrency", "2", "Papers")
+	if code != 0 || out != "downloaded 1, skipped 0, failed 0\n" {
+		t.Fatalf("export: %d %q %q", code, out, errs)
+	}
+	if b, err := os.ReadFile(filepath.Join(dir, "Papers", "a.pdf")); err != nil || string(b) != "%PDF-fake" {
+		t.Fatalf("exported file: %q, %v", b, err)
+	}
+
+	if code, _, errs = run1("export", "-output-dir", dir, "Missing"); code != 1 || !strings.Contains(errs, "not found") {
+		t.Fatalf("missing collection: %d %q", code, errs)
+	}
+	if code, _, errs = run1("upload", filepath.Join(dir, "Papers", "a.pdf")); code != 1 || !strings.Contains(errs, "read-only") {
+		t.Fatalf("upload in local mode: %d %q", code, errs)
+	}
+}
