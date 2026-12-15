@@ -1,7 +1,6 @@
 package gotero
 
 import (
-	"cmp"
 	"context"
 	"crypto/md5"
 	"encoding/hex"
@@ -106,7 +105,11 @@ func (c *Client) UploadAttachments(ctx context.Context, paths []string, parentKe
 	for i, f := range files {
 		d := tpl
 		d.Title, d.Filename = f.name, f.name
-		d.ContentType = cmp.Or(mime.TypeByExtension(strings.ToLower(filepath.Ext(f.name))), "application/octet-stream")
+		ctype, charset := mediaTypeOf(f.name)
+		d.ContentType = ctype
+		if charset != "" {
+			_ = d.SetField("charset", charset)
+		}
 		d.ParentItem = ParentRef(parentKey)
 		datas[i] = d
 	}
@@ -169,6 +172,22 @@ type uploadAuth struct {
 	Prefix      string `json:"prefix"`
 	Suffix      string `json:"suffix"`
 	UploadKey   string `json:"uploadKey"`
+}
+
+// mediaTypeOf guesses a file's media type from its extension. The charset that
+// the mime package appends to text types belongs in the attachment's separate
+// charset field, not in contentType.
+func mediaTypeOf(name string) (mediaType, charset string) {
+	const unknown = "application/octet-stream"
+	ct := mime.TypeByExtension(strings.ToLower(filepath.Ext(name)))
+	if ct == "" {
+		return unknown, ""
+	}
+	mt, params, err := mime.ParseMediaType(ct)
+	if err != nil {
+		return unknown, ""
+	}
+	return mt, params["charset"]
 }
 
 // checkStorageURL refuses to send a file to a storage URL that is not https,

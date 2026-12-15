@@ -304,3 +304,15 @@ func TestUploadRefusesNonHTTPSStorageURLs(t *testing.T) {
 		t.Fatalf("file was sent to a plain http storage URL: %v", got)
 	}
 }
+
+func TestUploadSplitsTheCharsetOutOfTheContentType(t *testing.T) {
+	u := newUploadServer(t)
+	env := newEnvFor(t, Library{Type: GroupLibrary, ID: "1"}, u.mux)
+	p := writeTemp(t, t.TempDir(), "page.html", "<p>x</p>")
+	if res, err := env.UploadAttachments(t.Context(), []string{p}, ""); err != nil || len(res.Success) != 1 {
+		t.Fatalf("result %+v, err %v", res, err)
+	}
+	if it := u.created[0]; it["contentType"] != "text/html" || it["charset"] != "utf-8" {
+		t.Fatalf("contentType %q charset %q, want text/html and utf-8", it["contentType"], it["charset"])
+	}
+}
