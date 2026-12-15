@@ -192,15 +192,7 @@ type claimResult struct {
 	adopted bool // an unrecorded file with the right content was adopted, so the manifest changed
 }
 
-// claim picks the file name for the attachment key, whose preferred name is
-// want and whose md5 is sum ("" when unknown or not comparable).
-//
-// An attachment seen before gets its own file back, replaced only when the
-// content differs. Otherwise the first free variant of want is used: " (2)",
-// " (3)" and so on go to names another attachment owns or an unrelated file
-// holds, and a file that already has the right content is reused instead of
-// duplicated. A new name is reserved with O_EXCL, so concurrent callers, even
-// ones with separate stores, are never handed the same name.
+// lockKey identifies key's attachment lock for this folder.
 func (f *folder) lockKey(key string) attachmentLockKey {
 	dir := filepath.Join(f.s.base, f.rel)
 	if abs, err := filepath.Abs(dir); err == nil {
@@ -212,6 +204,15 @@ func (f *folder) lockKey(key string) attachmentLockKey {
 	return attachmentLockKey{dir: dir, key: key}
 }
 
+// claim picks the file name for the attachment key, whose preferred name is
+// want and whose md5 is sum ("" when unknown or not comparable).
+//
+// An attachment seen before gets its own file back, replaced only when the
+// content differs. Otherwise the first free variant of want is used: " (2)",
+// " (3)" and so on go to names another attachment owns or an unrelated file
+// holds, and a file that already has the right content is reused instead of
+// duplicated. A new name is reserved with O_EXCL, so concurrent callers, even
+// ones with separate stores, are never handed the same name.
 func (f *folder) claim(key, want, sum string) (claimResult, error) {
 	f.mu.Lock()
 	own, ok := f.files[key]
