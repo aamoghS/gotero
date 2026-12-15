@@ -39,38 +39,41 @@ func (l Library) prefix() string {
 }
 
 const (
-	defaultBaseURL    = "https://api.zotero.org"
-	localBaseURL      = "http://localhost:23119/api"
-	apiVersion        = "3"
-	defaultUserAgent  = "gotero/3"
-	defaultMaxRetries = 3
-	maxDefaultWait    = 30 * time.Second
-	errorBodyLimit    = 4096
+	defaultBaseURL     = "https://api.zotero.org"
+	localBaseURL       = "http://localhost:23119/api"
+	apiVersion         = "3"
+	defaultUserAgent   = "gotero/3"
+	defaultMaxRetries  = 3
+	defaultConcurrency = 4
+	maxDefaultWait     = 30 * time.Second
+	errorBodyLimit     = 4096
 )
 
 // Client talks to one Zotero library. It is safe for concurrent use.
 type Client struct {
-	lib        Library
-	base       string
-	host       string
-	scheme     string
-	apiKey     string
-	hc         *http.Client
-	local      bool
-	maxRetries int
-	log        *slog.Logger
-	thr        throttle
-	now        func() time.Time
-	sleep      func(context.Context, time.Duration) error
+	lib         Library
+	base        string
+	host        string
+	scheme      string
+	apiKey      string
+	hc          *http.Client
+	local       bool
+	maxRetries  int
+	concurrency int
+	log         *slog.Logger
+	thr         throttle
+	now         func() time.Time
+	sleep       func(context.Context, time.Duration) error
 }
 
 type config struct {
-	hc         *http.Client
-	baseURL    string
-	local      bool
-	maxRetries int
-	userAgent  string
-	log        *slog.Logger
+	hc          *http.Client
+	baseURL     string
+	local       bool
+	maxRetries  int
+	concurrency int
+	userAgent   string
+	log         *slog.Logger
 }
 
 // Option customises a Client.
@@ -96,6 +99,11 @@ func WithLocal() Option { return func(c *config) { c.local = true } }
 // WithMaxRetries bounds how often a 429 or 503 response is retried.
 func WithMaxRetries(n int) Option { return func(c *config) { c.maxRetries = max(n, 0) } }
 
+// WithConcurrency sets how many page requests List.All keeps in flight and how
+// many files UploadAttachments sends at once. The default is 4; 1 disables
+// parallelism.
+func WithConcurrency(n int) Option { return func(c *config) { c.concurrency = max(n, 1) } }
+
 // WithUserAgent sets the User-Agent header.
 func WithUserAgent(ua string) Option { return func(c *config) { c.userAgent = ua } }
 
@@ -111,7 +119,7 @@ func WithLogger(l *slog.Logger) Option {
 // New builds a Client for lib. apiKey may be empty for public libraries and
 // for local mode.
 func New(lib Library, apiKey string, opts ...Option) (*Client, error) {
-	cfg := config{maxRetries: defaultMaxRetries, userAgent: defaultUserAgent, log: slog.New(slog.DiscardHandler)}
+	cfg := config{maxRetries: defaultMaxRetries, concurrency: defaultConcurrency, userAgent: defaultUserAgent, log: slog.New(slog.DiscardHandler)}
 	for _, o := range opts {
 		o(&cfg)
 	}
@@ -160,7 +168,7 @@ func New(lib Library, apiKey string, opts ...Option) (*Client, error) {
 
 	return &Client{
 		lib: lib, base: base, host: u.Host, scheme: u.Scheme, apiKey: apiKey, hc: &wrapped,
-		local: cfg.local, maxRetries: cfg.maxRetries, log: cfg.log, now: time.Now, sleep: sleepContext,
+		local: cfg.local, maxRetries: cfg.maxRetries, concurrency: cfg.concurrency, log: cfg.log, now: time.Now, sleep: sleepContext,
 	}, nil
 }
 
