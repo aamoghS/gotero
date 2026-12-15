@@ -696,7 +696,12 @@ func TestLocalModeRefusesEveryWrite(t *testing.T) {
 		"CreateSearches":       func() error { _, err := env.CreateSearches(ctx, []SearchData{{Name: "s"}}); return err },
 		"UpdateSearches":       func() error { _, err := env.UpdateSearches(ctx, []Search{{Key: "A", Version: 1}}); return err },
 		"DeleteSearches":       func() error { _, err := env.DeleteSearches(ctx, []string{"A"}); return err },
-		"SetFullText":          func() error { return env.SetFullText(ctx, "A", FullTextContent{}) },
+		"SetSettings": func() error {
+			_, err := env.SetSettings(ctx, map[string]Setting{"k": {Value: json.RawMessage(`1`)}})
+			return err
+		},
+		"DeleteSetting": func() error { _, err := env.DeleteSetting(ctx, "k"); return err },
+		"SetFullText":   func() error { return env.SetFullText(ctx, "A", FullTextContent{}) },
 	}
 	for name, call := range writes {
 		if err := call(); !errors.Is(err, ErrReadOnly) {

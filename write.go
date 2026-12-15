@@ -466,6 +466,51 @@ func (c *Client) patchItems(ctx context.Context, items []Item, opts []WriteOptio
 	return res.remap(orig), err
 }
 
+// SetSettings creates or updates library settings in one request and returns
+// the library version afterwards. A Setting's Version, when not 0, must match
+// the stored setting. Unless IfVersion is given the current library version is
+// fetched first, because Zotero's own client always sends one.
+func (c *Client) SetSettings(ctx context.Context, settings map[string]Setting, opts ...WriteOption) (int, error) {
+	if err := c.checkWritable(); err != nil {
+		return 0, err
+	}
+	version := writeVersion(opts)
+	if len(settings) == 0 {
+		return version, nil
+	}
+	for key, s := range settings {
+		if key == "" {
+			return 0, errNoSettingKey
+		}
+		if len(s.Value) == 0 {
+			return 0, fmt.Errorf("zotero: setting %q has no value", key)
+		}
+	}
+	b, err := json.Marshal(settings)
+	if err != nil {
+		return 0, err
+	}
+	if version <= 0 {
+		if version, err = c.LastModifiedVersion(ctx); err != nil {
+			return 0, err
+		}
+	}
+	m, err := c.doJSON(ctx, request{method: http.MethodPost, path: c.path("settings"), header: jsonHeader(version), body: bytesBody(b), length: int64(len(b))}, nil)
+	return m.LastModifiedVersion, err
+}
+
+// DeleteSetting deletes one setting and returns the library version
+// afterwards. See DeleteItems for how the version is chosen.
+func (c *Client) DeleteSetting(ctx context.Context, key string, opts ...WriteOption) (int, error) {
+	if err := c.checkWritable(); err != nil {
+		return 0, err
+	}
+	if key == "" {
+		return 0, errNoSettingKey
+	}
+	return c.deleteKeys(ctx, c.path("settings"), "settingKey", ",", []string{key}, writeVersion(opts))
+}
+
 // SetFullText stores indexed full text for an attachment item.
 func (c *Client) SetFullText(ctx context.Context, key string, ft FullTextContent) error {
 	if err := c.checkWritable(); err != nil {
