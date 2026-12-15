@@ -296,6 +296,7 @@ func (c *Client) do(ctx context.Context, r request) (*response, error) {
 			target += "?" + r.query.Encode()
 		}
 	}
+	shown := redactKeyPath(target)
 	u, err := url.Parse(target)
 	if err != nil {
 		return nil, fmt.Errorf("zotero: %w", err)
@@ -327,7 +328,7 @@ func (c *Client) do(ctx context.Context, r request) (*response, error) {
 		if err != nil {
 			return nil, err
 		}
-		c.log.Debug("zotero request", "method", r.method, "url", target, "status", resp.StatusCode, "attempt", attempt+1)
+		c.log.Debug("zotero request", "method", r.method, "url", shown, "status", resp.StatusCode, "attempt", attempt+1)
 		if api {
 			if secs, err := strconv.ParseFloat(resp.Header.Get("Backoff"), 64); err == nil && secs > 0 {
 				c.thr.extend(c.now().Add(time.Duration(secs * float64(time.Second))))
@@ -340,13 +341,13 @@ func (c *Client) do(ctx context.Context, r request) (*response, error) {
 			_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, errorBodyLimit))
 			resp.Body.Close()
 			c.thr.extend(c.now().Add(wait))
-			c.log.Warn("zotero rate limited, retrying", "method", r.method, "url", target, "status", resp.StatusCode, "wait", wait, "attempt", attempt+1)
+			c.log.Warn("zotero rate limited, retrying", "method", r.method, "url", shown, "status", resp.StatusCode, "wait", wait, "attempt", attempt+1)
 			continue
 		}
 		if resp.StatusCode < 200 || resp.StatusCode > 299 {
 			defer resp.Body.Close()
 			b, _ := io.ReadAll(io.LimitReader(resp.Body, errorBodyLimit))
-			return nil, &APIError{StatusCode: resp.StatusCode, Method: r.method, URL: target, Body: strings.TrimSpace(string(b))}
+			return nil, &APIError{StatusCode: resp.StatusCode, Method: r.method, URL: shown, Body: strings.TrimSpace(string(b))}
 		}
 		return &response{meta: parseMeta(resp.Header, u), header: resp.Header, body: resp.Body}, nil
 	}
@@ -435,4 +436,17 @@ func parseLinks(header string) map[string]string {
 		}
 	}
 	return out
+}
+
+var keyPathRE = regexp.MustCompile(`/keys/([^/?#]+)`)
+
+// redactKeyPath hides an API key that appears in a /keys/{key} path so it
+// never reaches logs or error messages.
+func redactKeyPath(u string) string {
+	return keyPathRE.ReplaceAllStringFunc(u, func(m string) string {
+		if m == "/keys/current" {
+			return m
+		}
+		return "/keys/REDACTED"
+	})
 }

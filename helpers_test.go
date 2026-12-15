@@ -54,12 +54,17 @@ type testEnv struct {
 
 func newEnv(t *testing.T, h http.Handler, opts ...Option) *testEnv {
 	t.Helper()
+	return newEnvFor(t, Library{Type: GroupLibrary, ID: "1"}, h, opts...)
+}
+
+func newEnvFor(t *testing.T, lib Library, h http.Handler, opts ...Option) *testEnv {
+	t.Helper()
 	srv := httptest.NewServer(h)
 	t.Cleanup(srv.Close)
 	logs := &bytes.Buffer{}
 	logger := slog.New(slog.NewTextHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	all := append([]Option{WithBaseURL(srv.URL), WithLogger(logger)}, opts...)
-	c, err := New(Library{Type: GroupLibrary, ID: "1"}, testKey, all...)
+	c, err := New(lib, testKey, all...)
 	if err != nil {
 		t.Fatal(err)
 	}
