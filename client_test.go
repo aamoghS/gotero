@@ -391,3 +391,23 @@ func TestBackoffHeaderIsClampedAndRejectsNonsense(t *testing.T) {
 		})
 	}
 }
+
+func TestOversizedJSONBodiesAreRefused(t *testing.T) {
+	env := newEnv(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`["` + strings.Repeat("x", 200) + `"]`))
+	}))
+	env.maxBody = 100
+
+	var out []string
+	if _, err := env.getJSON(t.Context(), env.path("items"), nil, &out); err == nil || !strings.Contains(err.Error(), "larger than 100 bytes") {
+		t.Fatalf("getJSON err = %v, want a size error", err)
+	}
+	if _, err := newList[string](env.Client, env.path("items"), nil).Page(t.Context()); err == nil || !strings.Contains(err.Error(), "larger than 100 bytes") {
+		t.Fatalf("Page err = %v, want a size error", err)
+	}
+
+	env.maxBody = 1000
+	if _, err := env.getJSON(t.Context(), env.path("items"), nil, &out); err != nil || len(out) != 1 {
+		t.Fatalf("a body under the limit failed: %v %v", out, err)
+	}
+}

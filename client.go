@@ -50,6 +50,7 @@ const (
 	maxDefaultWait     = 30 * time.Second
 	maxServerWait      = time.Hour
 	errorBodyLimit     = 4096
+	maxBodyBytes       = 64 << 20
 )
 
 // Client talks to one Zotero library. It is safe for concurrent use.
@@ -63,6 +64,7 @@ type Client struct {
 	local       bool
 	maxRetries  int
 	concurrency int
+	maxBody     int64
 	log         *slog.Logger
 	thr         throttle
 	now         func() time.Time
@@ -171,7 +173,7 @@ func New(lib Library, apiKey string, opts ...Option) (*Client, error) {
 
 	return &Client{
 		lib: lib, base: base, host: u.Host, scheme: u.Scheme, apiKey: newSecret(apiKey), hc: &wrapped,
-		local: cfg.local, maxRetries: cfg.maxRetries, concurrency: cfg.concurrency, log: cfg.log, now: time.Now, sleep: sleepContext,
+		local: cfg.local, maxRetries: cfg.maxRetries, concurrency: cfg.concurrency, maxBody: maxBodyBytes, log: cfg.log, now: time.Now, sleep: sleepContext,
 	}, nil
 }
 
@@ -260,7 +262,8 @@ type meta struct {
 
 type response struct {
 	meta
-	body io.ReadCloser
+	body  io.ReadCloser
+	limit int64 // largest body readBody accepts
 }
 
 func bytesBody(b []byte) func() (io.ReadCloser, error) {
@@ -351,7 +354,7 @@ func (c *Client) do(ctx context.Context, r request) (*response, error) {
 			b, _ := io.ReadAll(io.LimitReader(resp.Body, errorBodyLimit))
 			return nil, &APIError{StatusCode: resp.StatusCode, Method: r.method, URL: shown, Body: strings.TrimSpace(string(b))}
 		}
-		return &response{meta: parseMeta(resp.Header, u), body: resp.Body}, nil
+		return &response{meta: parseMeta(resp.Header, u), body: resp.Body, limit: c.maxBody}, nil
 	}
 }
 
@@ -406,10 +409,15 @@ func parseMeta(h http.Header, from *url.URL) meta {
 	return m
 }
 
-// readBody reads and closes the response body.
+// readBody reads and closes the response body. A body larger than the client's
+// limit is an error, so a hostile server cannot exhaust memory.
 func (r *response) readBody() ([]byte, error) {
 	defer r.body.Close()
-	return io.ReadAll(r.body)
+	b, err := io.ReadAll(io.LimitReader(r.body, r.limit+1))
+	if err == nil && int64(len(b)) > r.limit {
+		return nil, fmt.Errorf("zotero: response body is larger than %d bytes", r.limit)
+	}
+	return b, err
 }
 
 // doJSON sends r and decodes a JSON response into out. A nil out discards
