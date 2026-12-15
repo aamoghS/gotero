@@ -28,7 +28,7 @@ Build a client for one library. `apiKey` can be empty for public libraries.
 c, err := gotero.New(gotero.Library{Type: gotero.GroupLibrary, ID: "123456"}, apiKey)
 ```
 
-Use `gotero.UserLibrary` for a personal library, and pass `gotero.WithLocal()` to read from Zotero desktop on `127.0.0.1:23119`. Other options are `WithHTTPClient`, `WithBaseURL`, `WithMaxRetries`, `WithUserAgent`, `WithLogger` and `WithConcurrency`.
+Use `gotero.UserLibrary` for a personal library, and pass `gotero.WithLocal()` to read from Zotero desktop on `127.0.0.1:23119`. In local mode `File` and `Dump` open the file Zotero desktop points to on disk. Other options are `WithHTTPClient`, `WithBaseURL`, `WithMaxRetries`, `WithUserAgent`, `WithLogger` and `WithConcurrency`.
 
 ### Read
 
@@ -92,7 +92,11 @@ rep, err := c.ExportCollection(ctx, "Thesis", "./pdfs", gotero.ExportOptions{Con
 fmt.Println(rep.Downloaded, rep.Skipped, rep.Failed)
 ```
 
-The tree below the top-level collection `Thesis` becomes folders. Only attachments with a stored PDF are downloaded. Linked files have nothing on Zotero's servers and count as skipped. A name that is taken gets a suffix (`a (2).pdf`), a file with a matching checksum is skipped, and a failed download leaves no partial file.
+The tree below the top-level collection `Thesis` becomes folders. Only attachments with a stored PDF are downloaded, and every file ends in `.pdf`. Linked files have nothing on Zotero's servers and count as skipped.
+
+Every file is written through `os.Root` on the output directory, so no name or symlink can put one outside it. Downloads are checked against the md5 Zotero reports; a mismatch or a failed transfer leaves nothing behind. Each folder gets a `.gotero.json` that records which attachment each file holds. Exporting again skips files that are unchanged and replaces a file whose attachment changed, instead of adding `a (2).pdf` beside it. A different attachment with the same name still gets a suffix.
+
+Failures of single files are in the report. A collection or an item's children that could not be listed make `ExportCollection` return an error once the rest of the export has finished.
 
 ### Errors
 
@@ -125,7 +129,7 @@ gotero export -output-dir ./pdfs -concurrency 8 "Thesis"
 gotero upload -parent ABCD2345 paper.pdf notes.pdf
 ```
 
-Global flags, which go before the command or after it: `-user ID`, `-group ID`, `-api-key KEY`, `-local` and `-debug`. A flag overrides the matching environment variable. The key never appears in logs or help output.
+Global flags, which go before the command or after it: `-user ID`, `-group ID`, `-api-key KEY`, `-local` and `-debug`. A flag overrides the matching environment variable. The key never appears in logs or help output. A key given with `-api-key` lands in your shell history, so prefer `ZOTERO_API_KEY`.
 
 ## Releasing
 
