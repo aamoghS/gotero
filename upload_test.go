@@ -282,3 +282,25 @@ func TestUploadRefusedInLocalMode(t *testing.T) {
 		t.Fatalf("err = %v, want ErrReadOnly", err)
 	}
 }
+
+func TestUploadRefusesNonHTTPSStorageURLs(t *testing.T) {
+	u := newUploadServer(t)
+	api := httptest.NewTLSServer(u.mux)
+	t.Cleanup(api.Close)
+	env, err := New(Library{Type: GroupLibrary, ID: "1"}, testKey, WithBaseURL(api.URL), WithHTTPClient(api.Client()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := writeTemp(t, t.TempDir(), "a.pdf", "x")
+
+	res, err := env.UploadAttachments(t.Context(), []string{p}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Success) != 0 || len(res.Failure) != 1 || !strings.Contains(res.Failure[0].Err.Error(), "https") {
+		t.Fatalf("result %+v, want one failure about https", res)
+	}
+	if got := u.eventsFor("UPL00000"); slices.Contains(got, "storage:UPL00000") || slices.Contains(got, "register:UPL00000") {
+		t.Fatalf("file was sent to a plain http storage URL: %v", got)
+	}
+}

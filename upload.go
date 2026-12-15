@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/md5"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -172,6 +173,19 @@ type uploadAuth struct {
 	UploadKey   string `json:"uploadKey"`
 }
 
+// checkStorageURL refuses to send a file to a storage URL that is not https,
+// unless the client itself talks plain http (a proxy or a test server).
+func (c *Client) checkStorageURL(raw string) error {
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" {
+		return errors.New("upload URL is invalid")
+	}
+	if u.Scheme == "https" || (u.Scheme == "http" && c.scheme == "http") {
+		return nil
+	}
+	return fmt.Errorf("refusing to upload over %q, storage URLs must use https", u.Scheme)
+}
+
 // uploadFile runs Zotero's three-step upload for an existing attachment item.
 func (c *Client) uploadFile(ctx context.Context, key string, f localFile) (unchanged bool, err error) {
 	filePath := c.path("items", key, "file")
@@ -195,6 +209,9 @@ func (c *Client) uploadFile(ctx context.Context, key string, f localFile) (uncha
 	}
 	if auth.URL == "" || auth.UploadKey == "" {
 		return false, fmt.Errorf("zotero: authorize upload: response has no upload URL")
+	}
+	if err := c.checkStorageURL(auth.URL); err != nil {
+		return false, fmt.Errorf("zotero: authorize upload: %w", err)
 	}
 
 	send := request{
