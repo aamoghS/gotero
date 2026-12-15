@@ -190,8 +190,9 @@ func (c *Client) writeObjects(ctx context.Context, path string, objs []json.RawM
 	return res, nil
 }
 
-// patchObject sends one PATCH and returns the library version it produced.
-func (c *Client) patchObject(ctx context.Context, path string, body any, version int, what string) (int, error) {
+// sendObject sends one PATCH or PUT of a single object and returns the version
+// the response reports.
+func (c *Client) sendObject(ctx context.Context, method, path string, body any, version int, what string) (int, error) {
 	if err := c.checkWritable(); err != nil {
 		return 0, err
 	}
@@ -202,7 +203,7 @@ func (c *Client) patchObject(ctx context.Context, path string, body any, version
 	if err != nil {
 		return 0, err
 	}
-	m, err := c.doJSON(ctx, request{method: http.MethodPatch, path: path, header: jsonHeader(version), body: bytesBody(b), length: int64(len(b))}, nil)
+	m, err := c.doJSON(ctx, request{method: method, path: path, header: jsonHeader(version), body: bytesBody(b), length: int64(len(b))}, nil)
 	return m.LastModifiedVersion, err
 }
 
@@ -261,7 +262,7 @@ func itemWithIdentity(it Item) ItemData {
 // Version is sent as If-Unmodified-Since-Version.
 func (c *Client) UpdateItem(ctx context.Context, item Item) (int, error) {
 	d := itemWithIdentity(item)
-	return c.patchObject(ctx, c.path("items", d.Key), d, d.Version, "item "+d.Key)
+	return c.sendObject(ctx, http.MethodPatch, c.path("items", d.Key), d, d.Version, "item "+d.Key)
 }
 
 // UpdateItems patches many items, 50 per request. Each item's own Version
@@ -276,6 +277,27 @@ func (c *Client) UpdateItems(ctx context.Context, items []Item, opts ...WriteOpt
 		return WriteResult{}, err
 	}
 	return c.writeObjects(ctx, c.path("items"), objs, writeVersion(opts), false)
+}
+
+// ReplaceItem replaces an item on the server with item.Data (PUT). Unlike
+// UpdateItem, a field the data leaves out is removed from the item there, and
+// empty Tags, Collections and Relations are sent explicitly so they are cleared
+// too. The item's Version, or IfVersion when given, must still be the item's
+// current version; for this single-object write IfVersion names the item's
+// version, not the library's. It returns the version from the response.
+func (c *Client) ReplaceItem(ctx context.Context, item Item, opts ...WriteOption) (int, error) {
+	if err := c.checkWritable(); err != nil {
+		return 0, err
+	}
+	d := itemWithIdentity(item)
+	if d.Key == "" {
+		return 0, errors.New("zotero: item has no key")
+	}
+	if v := writeVersion(opts); v > 0 {
+		d.Version = v
+	}
+	d.seen = withSeen(d.seen, "tags", "collections", "relations")
+	return c.sendObject(ctx, http.MethodPut, c.path("items", d.Key), d, d.Version, "item "+d.Key)
 }
 
 // DeleteItems deletes items by key, 50 per request, and returns the library
@@ -294,8 +316,7 @@ func (c *Client) CreateCollections(ctx context.Context, cols []CollectionData, o
 	return c.writeObjects(ctx, c.path("collections"), objs, writeVersion(opts), true)
 }
 
-// UpdateCollection patches one collection and returns the new library version.
-func (c *Client) UpdateCollection(ctx context.Context, col Collection) (int, error) {
+func collectionWithIdentity(col Collection) CollectionData {
 	d := col.Data
 	if d.Key == "" {
 		d.Key = col.Key
@@ -303,7 +324,34 @@ func (c *Client) UpdateCollection(ctx context.Context, col Collection) (int, err
 	if d.Version == 0 {
 		d.Version = col.Version
 	}
-	return c.patchObject(ctx, c.path("collections", d.Key), d, d.Version, "collection "+d.Key)
+	return d
+}
+
+// UpdateCollection patches one collection and returns the new library version.
+func (c *Client) UpdateCollection(ctx context.Context, col Collection) (int, error) {
+	d := collectionWithIdentity(col)
+	return c.sendObject(ctx, http.MethodPatch, c.path("collections", d.Key), d, d.Version, "collection "+d.Key)
+}
+
+// ReplaceCollection replaces a collection on the server with col.Data (PUT).
+// A top-level collection is sent with parentCollection false and empty
+// Relations as {}, so both are cleared there. The collection's Version, or
+// IfVersion when given, must still be the collection's current version; for
+// this single-object write IfVersion names the collection's version, not the
+// library's. It returns the version from the response.
+func (c *Client) ReplaceCollection(ctx context.Context, col Collection, opts ...WriteOption) (int, error) {
+	if err := c.checkWritable(); err != nil {
+		return 0, err
+	}
+	d := collectionWithIdentity(col)
+	if d.Key == "" {
+		return 0, errors.New("zotero: collection has no key")
+	}
+	if v := writeVersion(opts); v > 0 {
+		d.Version = v
+	}
+	d.seen = withSeen(d.seen, "parentCollection", "relations")
+	return c.sendObject(ctx, http.MethodPut, c.path("collections", d.Key), d, d.Version, "collection "+d.Key)
 }
 
 // DeleteCollections deletes collections by key. See DeleteItems.

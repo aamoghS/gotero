@@ -234,6 +234,148 @@ func TestUpdateItemMappingsAndMissingVersion(t *testing.T) {
 	}
 }
 
+func TestReplaceItemPutsFullDataWithVersionAndReturnsNewVersion(t *testing.T) {
+	rec := &recorder{}
+	env := newEnv(t, rec.wrap(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Last-Modified-Version", "58")
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	var d ItemData
+	if err := json.Unmarshal([]byte(`{"key":"ABCD2345","version":57,"itemType":"book","title":"Old","publisher":"P","extra":"x"}`), &d); err != nil {
+		t.Fatal(err)
+	}
+	d.Title = "New"
+	delete(d.Fields, "publisher")
+
+	v, err := env.ReplaceItem(t.Context(), Item{Key: "ABCD2345", Version: 57, Data: d})
+	if err != nil || v != 58 {
+		t.Fatalf("ReplaceItem = %d, %v", v, err)
+	}
+	r := rec.all()[0]
+	if r.Method != "PUT" || r.Path != "/groups/1/items/ABCD2345" {
+		t.Fatalf("request %s %s", r.Method, r.Path)
+	}
+	if got := r.Header.Get("If-Unmodified-Since-Version"); got != "57" {
+		t.Fatalf("version header %q, want 57", got)
+	}
+	if got := r.Header.Get("Content-Type"); got != "application/json" {
+		t.Fatalf("Content-Type %q", got)
+	}
+	if r.Header.Get("Zotero-Write-Token") != "" {
+		t.Fatal("a versioned PUT must not send a write token")
+	}
+	var sent map[string]any
+	if err := json.Unmarshal(r.Body, &sent); err != nil {
+		t.Fatalf("body is not one JSON object: %s", r.Body)
+	}
+	if sent["key"] != "ABCD2345" || sent["version"] != float64(57) || sent["title"] != "New" || sent["extra"] != "x" {
+		t.Fatalf("body %s", r.Body)
+	}
+	if _, has := sent["publisher"]; has {
+		t.Fatalf("a full replace must leave out a field the data no longer has: %s", r.Body)
+	}
+	for _, k := range []string{"tags", "collections"} {
+		if got, ok := sent[k].([]any); !ok || len(got) != 0 {
+			t.Errorf("%s = %v, want an explicit empty array", k, sent[k])
+		}
+	}
+	if got, ok := sent["relations"].(map[string]any); !ok || len(got) != 0 {
+		t.Errorf("relations = %v, want an explicit empty object", sent["relations"])
+	}
+}
+
+func TestReplaceItemIfVersionOverridesItemVersion(t *testing.T) {
+	rec := &recorder{}
+	env := newEnv(t, rec.wrap(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusNoContent) }))
+	v, err := env.ReplaceItem(t.Context(), Item{Key: "ABCD2345", Version: 5, Data: ItemData{ItemType: "book"}}, IfVersion(9))
+	if err != nil || v != 0 {
+		t.Fatalf("ReplaceItem = %d, %v (a response without Last-Modified-Version reports 0)", v, err)
+	}
+	r := rec.all()[0]
+	var sent map[string]any
+	_ = json.Unmarshal(r.Body, &sent)
+	if got := r.Header.Get("If-Unmodified-Since-Version"); got != "9" || sent["version"] != float64(9) {
+		t.Fatalf("header %q, body version %v, want 9 in both", got, sent["version"])
+	}
+}
+
+func TestReplaceItemNeedsKeyAndVersionAndMaps412(t *testing.T) {
+	rec := &recorder{}
+	env := newEnv(t, rec.wrap(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "stale", http.StatusPreconditionFailed)
+	}))
+	ctx := t.Context()
+
+	if _, err := env.ReplaceItem(ctx, Item{Key: "ABCD2345", Data: ItemData{ItemType: "book"}}); !errors.Is(err, ErrPreconditionRequired) {
+		t.Fatalf("no version: err = %v, want ErrPreconditionRequired", err)
+	}
+	if _, err := env.ReplaceItem(ctx, Item{Version: 3, Data: ItemData{ItemType: "book"}}); err == nil {
+		t.Fatal("an item without a key must be refused")
+	}
+	if rec.count() != 0 {
+		t.Fatalf("refused replaces reached the server %d times", rec.count())
+	}
+
+	_, err := env.ReplaceItem(ctx, Item{Key: "ABCD2345", Version: 3, Data: ItemData{ItemType: "book"}})
+	if !errors.Is(err, ErrPreconditionFailed) {
+		t.Fatalf("err = %v, want ErrPreconditionFailed", err)
+	}
+}
+
+func TestReplaceCollectionPutsFullDataAndClearsParent(t *testing.T) {
+	rec := &recorder{}
+	env := newEnv(t, rec.wrap(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Last-Modified-Version", "61")
+		writeJSON(w, 200, map[string]any{})
+	}))
+	var col CollectionData
+	if err := json.Unmarshal([]byte(`{"key":"SUB00001","version":60,"name":"Sub","parentCollection":"TOP00001"}`), &col); err != nil {
+		t.Fatal(err)
+	}
+	col.Name, col.ParentCollection = "Renamed", ""
+
+	v, err := env.ReplaceCollection(t.Context(), Collection{Key: "SUB00001", Version: 60, Data: col})
+	if err != nil || v != 61 {
+		t.Fatalf("ReplaceCollection = %d, %v", v, err)
+	}
+	r := rec.all()[0]
+	if r.Method != "PUT" || r.Path != "/groups/1/collections/SUB00001" || r.Header.Get("If-Unmodified-Since-Version") != "60" {
+		t.Fatalf("request %s %s version %q", r.Method, r.Path, r.Header.Get("If-Unmodified-Since-Version"))
+	}
+	var sent map[string]any
+	_ = json.Unmarshal(r.Body, &sent)
+	if sent["key"] != "SUB00001" || sent["version"] != float64(60) || sent["name"] != "Renamed" || sent["parentCollection"] != false {
+		t.Fatalf("body %s", r.Body)
+	}
+	if got, ok := sent["relations"].(map[string]any); !ok || len(got) != 0 {
+		t.Fatalf("relations = %v, want an explicit empty object", sent["relations"])
+	}
+}
+
+func TestReplaceCollectionChecksAndMaps412(t *testing.T) {
+	rec := &recorder{}
+	env := newEnv(t, rec.wrap(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "stale", http.StatusPreconditionFailed)
+	}))
+	ctx := t.Context()
+
+	if _, err := env.ReplaceCollection(ctx, Collection{Key: "SUB00001"}); !errors.Is(err, ErrPreconditionRequired) {
+		t.Fatalf("no version: err = %v, want ErrPreconditionRequired", err)
+	}
+	if _, err := env.ReplaceCollection(ctx, Collection{Version: 2}); err == nil {
+		t.Fatal("a collection without a key must be refused")
+	}
+	if rec.count() != 0 {
+		t.Fatalf("refused replaces reached the server %d times", rec.count())
+	}
+	if _, err := env.ReplaceCollection(ctx, Collection{Key: "SUB00001", Version: 2, Data: CollectionData{Name: "x"}}, IfVersion(7)); !errors.Is(err, ErrPreconditionFailed) {
+		t.Fatalf("err = %v, want ErrPreconditionFailed", err)
+	}
+	if got := rec.all()[0].Header.Get("If-Unmodified-Since-Version"); got != "7" {
+		t.Fatalf("version header %q, want 7", got)
+	}
+}
+
 func TestDeleteFetchesLibraryVersionThenChunksAndChains(t *testing.T) {
 	rec := &recorder{}
 	var deletes atomic.Int32
@@ -453,6 +595,8 @@ func TestLocalModeRefusesEveryWrite(t *testing.T) {
 		"DeleteItems":          func() error { _, err := env.DeleteItems(ctx, []string{"A"}); return err },
 		"CreateCollections":    func() error { _, err := env.CreateCollections(ctx, []CollectionData{{Name: "x"}}); return err },
 		"UpdateCollection":     func() error { _, err := env.UpdateCollection(ctx, Collection{Key: "A", Version: 1}); return err },
+		"ReplaceItem":          func() error { _, err := env.ReplaceItem(ctx, item); return err },
+		"ReplaceCollection":    func() error { _, err := env.ReplaceCollection(ctx, Collection{Key: "A", Version: 1}); return err },
 		"DeleteCollections":    func() error { _, err := env.DeleteCollections(ctx, []string{"A"}); return err },
 		"AddToCollection":      func() error { _, err := env.AddToCollection(ctx, "C", []Item{item}); return err },
 		"RemoveFromCollection": func() error { _, err := env.RemoveFromCollection(ctx, "C", []Item{item}); return err },
