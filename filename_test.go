@@ -163,3 +163,44 @@ func TestConcurrentClaimsAreUnique(t *testing.T) {
 		t.Fatalf("%d unique paths, want 64", len(seen))
 	}
 }
+
+func TestSanitizeSanitizesTheFallbackToo(t *testing.T) {
+	tests := []struct{ name, fallback, want string }{
+		{"", "../../x/", ".._.._x_"},
+		{"..", `..\..\x\`, ".._.._x_"},
+		{"", "..", "_"},
+		{"", "", "_"},
+		{"", "CON", "_CON"},
+		{"", "ok/../../key", "ok_.._.._key"},
+	}
+	for _, tt := range tests {
+		got := sanitizeFilename(tt.name, tt.fallback)
+		if got != tt.want || strings.ContainsAny(got, `/\`) {
+			t.Errorf("sanitizeFilename(%q, %q) = %q, want %q", tt.name, tt.fallback, got, tt.want)
+		}
+	}
+	if got := sanitizeDirName(""); got != "_" {
+		t.Errorf("sanitizeDirName(\"\") = %q", got)
+	}
+}
+
+func TestSanitizeStripsBidiControlsAndWindowsDeviceNames(t *testing.T) {
+	tests := []struct{ in, want string }{
+		{"Paper‮fdp.exe", "Paperfdp.exe"},
+		{"a‎b‏c‪d‫e‬f‭g⁦h⁧i⁨j⁩k؜l.pdf", "abcdefghijkl.pdf"},
+		{"‮‮", "FALLBACK"},
+		{"CONIN$", "_CONIN$"},
+		{"conout$.pdf", "_conout$.pdf"},
+		{"COM¹.pdf", "_COM¹.pdf"},
+		{"LPT²", "_LPT²"},
+		{"COM⁴.pdf", "COM⁴.pdf"},
+	}
+	for _, tt := range tests {
+		if got := sanitizeFilename(tt.in, "FALLBACK"); got != tt.want {
+			t.Errorf("sanitizeFilename(%q) = %q, want %q", tt.in, got, tt.want)
+		}
+	}
+	if got := sanitizeDirName("Papers‮txt"); got != "Paperstxt" {
+		t.Errorf("sanitizeDirName kept a bidi control: %q", got)
+	}
+}
