@@ -402,3 +402,25 @@ func TestAllCollectionsBreaksParentCycles(t *testing.T) {
 		t.Fatalf("subtree of a cycle member %v, want a finite tree", got)
 	}
 }
+
+func TestSinceZeroIsSentExplicitly(t *testing.T) {
+	var got []url.Values
+	env := newEnv(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = append(got, r.URL.Query())
+		writeJSON(w, 200, map[string]any{})
+	}))
+	if _, err := env.Deleted(t.Context(), 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := env.NewFullText(t.Context(), 0); err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 {
+		t.Fatalf("server saw %d requests", len(got))
+	}
+	for i, q := range got {
+		if v, ok := q["since"]; !ok || len(v) != 1 || v[0] != "0" {
+			t.Errorf("request %d query %v, want since=0", i, q)
+		}
+	}
+}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/url"
+	"strconv"
 )
 
 func listAt[T any](c *Client, p *Params, parts ...string) List[T] {
@@ -63,6 +64,12 @@ func (c *Client) ItemVersions(ctx context.Context, p *Params) (map[string]int, e
 	return c.versions(ctx, c.path("items"), versionQuery(p))
 }
 
+// sinceQuery sends since even when it is 0, which asks for everything: the
+// endpoints that take it require the parameter, and Params omits zero values.
+func sinceQuery(since int) url.Values {
+	return url.Values{"since": {strconv.Itoa(since)}}
+}
+
 func versionQuery(p *Params) url.Values {
 	q := p.values()
 	q.Set("format", "versions")
@@ -91,6 +98,6 @@ type DeletedObjects struct {
 // Deleted returns what was deleted after library version since.
 func (c *Client) Deleted(ctx context.Context, since int) (DeletedObjects, error) {
 	var d DeletedObjects
-	_, err := c.getJSON(ctx, c.path("deleted"), (&Params{Since: since}).values(), &d)
+	_, err := c.getJSON(ctx, c.path("deleted"), sinceQuery(since), &d)
 	return d, err
 }
