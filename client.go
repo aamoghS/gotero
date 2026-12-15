@@ -257,8 +257,7 @@ type meta struct {
 
 type response struct {
 	meta
-	header http.Header
-	body   io.ReadCloser
+	body io.ReadCloser
 }
 
 func bytesBody(b []byte) func() (io.ReadCloser, error) {
@@ -349,7 +348,7 @@ func (c *Client) do(ctx context.Context, r request) (*response, error) {
 			b, _ := io.ReadAll(io.LimitReader(resp.Body, errorBodyLimit))
 			return nil, &APIError{StatusCode: resp.StatusCode, Method: r.method, URL: shown, Body: strings.TrimSpace(string(b))}
 		}
-		return &response{meta: parseMeta(resp.Header, u), header: resp.Header, body: resp.Body}, nil
+		return &response{meta: parseMeta(resp.Header, u), body: resp.Body}, nil
 	}
 }
 

@@ -8,14 +8,17 @@
 //		...
 //	}
 //
-// Every list endpoint returns a List[T]. Page fetches one page, All follows
-// rel="next" links lazily as an iter.Seq2, Collect gathers everything, and
-// Format returns Zotero's raw export formats such as bibtex.
+// Every list endpoint returns a List[T]. Page fetches one page, All yields
+// every item as an iter.Seq2 (fetching pages in parallel once the first page
+// reports a total), Collect gathers everything, and Format returns Zotero's
+// raw export formats such as bibtex.
 //
-// The client honors the Backoff, Retry-After and 429/503 rate-limit signals,
-// attaches the API key only to requests for the API host, and maps failure
-// statuses to errors that match sentinels such as ErrNotFound with errors.Is.
+// The client honors the Backoff, Retry-After and 429/503 rate-limit signals
+// for all goroutines sharing it, attaches the API key only to requests for
+// the API host, and maps failure statuses to errors that match sentinels such
+// as ErrNotFound with errors.Is.
 //
 // ExportCollection mirrors a collection tree to disk as PDFs, and
-// UploadAttachments uploads local files as stored attachments.
+// UploadAttachments uploads local files as stored attachments. Both run their
+// per-file work concurrently.
 package gotero
