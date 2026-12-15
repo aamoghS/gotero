@@ -92,7 +92,7 @@ func (c *Client) Setting(ctx context.Context, key string, opts ...ReadOption) (S
 		return Setting{}, err
 	}
 	cfg := readOptions(opts)
-	if cfg.since != 0 {
+	if cfg.since > 0 {
 		return Setting{}, errors.New("zotero: Since applies to Settings, not Setting")
 	}
 	var s Setting

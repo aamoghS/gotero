@@ -7,9 +7,11 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 )
@@ -32,6 +34,10 @@ func localWriteServer(t *testing.T, rec *recorder, serverID string) (*http.Serve
 		w.WriteHeader(http.StatusOK)
 	})
 	return mux, rec.wrap(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/local/authorize" && r.Header.Get("Zotero-API-Key") != "" {
+			w.WriteHeader(http.StatusUnauthorized) // a stale key blocks a new one
+			return
+		}
 		if !isRead(r.Method) && r.URL.Path != "/api/local/authorize" && r.Header.Get("Zotero-API-Key") != testLocalKey {
 			w.WriteHeader(http.StatusUnauthorized)
 			return
@@ -178,6 +184,14 @@ func TestAuthorizeLocal(t *testing.T) {
 		t.Fatalf("err = %v, want ErrReadOnly", err)
 	}
 
+	// A client that already holds a (possibly used-up) key can still ask for
+	// a new one: authorize never sends it.
+	deny = false
+	keyed := newLocalEnv(t, h, WithLocalKey("used-up-key"))
+	if k, err := keyed.AuthorizeLocal(ctx, "my app"); err != nil || k.Key != testLocalKey {
+		t.Fatalf("authorize with a stale key: %+v %v", k, err)
+	}
+
 	web := newEnv(t, http.NotFoundHandler())
 	if _, err := web.AuthorizeLocal(ctx, "my app"); err == nil {
 		t.Fatal("AuthorizeLocal ran on a zotero.org client")
@@ -288,5 +302,137 @@ func TestCollectionIfModified(t *testing.T) {
 	}
 	if _, err := env.CollectionIfModified(ctx, "..", 1); err == nil {
 		t.Fatal("dot key accepted")
+	}
+}
+
+func TestAuthorizeLocalDoesNotRetryTooManyDialogs(t *testing.T) {
+	rec := &recorder{}
+	mux, h := localWriteServer(t, rec, testServerID)
+	var calls atomic.Int32
+	mux.HandleFunc("POST /api/local/authorize", func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		w.Header().Set("Retry-After", "30")
+		w.WriteHeader(http.StatusTooManyRequests)
+	})
+	env := newLocalEnv(t, h, WithLocal())
+	if _, err := env.AuthorizeLocal(t.Context(), "my app"); !errors.Is(err, ErrTooManyRequests) {
+		t.Fatalf("err = %v, want ErrTooManyRequests", err)
+	}
+	if calls.Load() != 1 {
+		t.Fatalf("authorize sent %d times; each retry would open another dialog", calls.Load())
+	}
+}
+
+func TestConcurrentLocalWritesLookUpTheServerIDOnce(t *testing.T) {
+	rec := &recorder{}
+	mux, h := localWriteServer(t, rec, testServerID)
+	mux.HandleFunc("DELETE /api/users/0/collections", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Last-Modified-Version", "2")
+		w.WriteHeader(http.StatusNoContent)
+	})
+	env := newLocalEnv(t, h, WithLocalKey(testLocalKey))
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Go(func() {
+			if _, err := env.DeleteCollections(t.Context(), []string{"COLL0001"}, IfVersion(1)); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	wg.Wait()
+	lookups := 0
+	for _, r := range rec.all() {
+		if r.Path == "/api/" {
+			lookups++
+		}
+	}
+	if lookups != 1 {
+		t.Fatalf("%d server ID lookups, want 1", lookups)
+	}
+}
+
+func TestLocalServerIDIsLookedUpAgainAfter412(t *testing.T) {
+	rec := &recorder{}
+	var id atomic.Value
+	id.Store("FIRSTID1")
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/{$}", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Zotero-Server-ID", id.Load().(string))
+	})
+	mux.HandleFunc("DELETE /api/users/0/collections", func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Zotero-Server-ID") != id.Load().(string) {
+			w.WriteHeader(http.StatusPreconditionFailed)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	})
+	env := newLocalEnv(t, rec.wrap(mux.ServeHTTP), WithLocalKey(testLocalKey))
+	ctx := t.Context()
+	del := func() error { _, err := env.DeleteCollections(ctx, []string{"COLL0001"}, IfVersion(1)); return err }
+	if err := del(); err != nil {
+		t.Fatal(err)
+	}
+	id.Store("SECONDID") // Zotero restarted with another ID
+	if err := del(); !errors.Is(err, ErrPreconditionFailed) {
+		t.Fatalf("err = %v, want ErrPreconditionFailed", err)
+	}
+	if err := del(); err != nil {
+		t.Fatalf("write after 412 did not pick up the new server ID: %v", err)
+	}
+}
+
+func TestLocalWriteCredentialsStayOnTheAPIHost(t *testing.T) {
+	var elsewhere []http.Header
+	var mu sync.Mutex
+	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		elsewhere = append(elsewhere, r.Header.Clone())
+		mu.Unlock()
+		if strings.HasPrefix(r.URL.Path, "/upload") {
+			w.WriteHeader(http.StatusCreated)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	t.Cleanup(other.Close)
+
+	rec := &recorder{}
+	mux, h := localWriteServer(t, rec, testServerID)
+	mux.HandleFunc("DELETE /api/users/0/collections", func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, other.URL+"/moved", http.StatusTemporaryRedirect)
+	})
+	mux.HandleFunc("GET /api/items/new", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, 200, map[string]any{"itemType": "attachment", "linkMode": "imported_file", "title": "", "contentType": "", "filename": ""})
+	})
+	mux.HandleFunc("POST /api/users/0/items", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, 200, map[string]any{"success": map[string]string{"0": "LOCAL001"}, "successful": map[string]any{}, "unchanged": map[string]any{}, "failed": map[string]any{}})
+	})
+	mux.HandleFunc("POST /api/users/0/items/LOCAL001/file", func(w http.ResponseWriter, r *http.Request) {
+		_ = r.ParseForm()
+		if r.PostForm.Get("upload") != "" {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		writeJSON(w, 200, map[string]any{"url": other.URL + "/upload/K", "uploadKey": "K", "contentType": "application/pdf"})
+	})
+	env := newLocalEnv(t, h, WithLocalKey(testLocalKey))
+	ctx := t.Context()
+
+	_, _ = env.DeleteCollections(ctx, []string{"COLL0001"}, IfVersion(1))
+	path := filepath.Join(t.TempDir(), "a.pdf")
+	if err := os.WriteFile(path, []byte("%PDF"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_, _ = env.UploadAttachments(ctx, []string{path}, "")
+
+	mu.Lock()
+	defer mu.Unlock()
+	if len(elsewhere) == 0 {
+		t.Fatal("nothing reached the other host; the test proves nothing")
+	}
+	for _, hd := range elsewhere {
+		if hd.Get("Zotero-API-Key") != "" || hd.Get("Zotero-Server-ID") != "" {
+			t.Fatalf("local write credentials reached another host: %v", hd)
+		}
 	}
 }

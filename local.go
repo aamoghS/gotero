@@ -19,6 +19,7 @@ type LocalKey struct {
 // AuthorizeLocal asks the Zotero desktop app (Zotero 10 or later) for a local
 // API key. Zotero shows the user an Allow / Always Allow / Deny dialog naming
 // appName, and the call returns once they answer; a denial is ErrForbidden.
+// Too many dialogs in a minute is ErrTooManyRequests, which is not retried.
 // Pass the key to WithLocalKey to make a client that can write. The client
 // must be in local mode (WithLocal or WithLocalKey). The default transport
 // gives up after a minute without a response, so a user who waits longer
@@ -38,7 +39,9 @@ func (c *Client) AuthorizeLocal(ctx context.Context, appName string) (LocalKey, 
 		return k, err
 	}
 	r := request{
-		method: http.MethodPost, path: "/local/authorize", body: bytesBody(b), length: int64(len(b)), keyless: true,
+		// keyless: a stale key must not stop Zotero issuing a new one.
+		// noRetry: a 429 means too many dialogs; retrying would open another.
+		method: http.MethodPost, path: "/local/authorize", body: bytesBody(b), length: int64(len(b)), keyless: true, noRetry: true,
 		header: http.Header{"Content-Type": {"application/json"}},
 	}
 	if _, err := c.doJSON(ctx, r, &k); err != nil {

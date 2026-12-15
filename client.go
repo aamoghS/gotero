@@ -55,14 +55,17 @@ const (
 
 // Client talks to one Zotero library. It is safe for concurrent use.
 type Client struct {
-	lib         Library
-	base        string
-	host        string
-	scheme      string
-	apiKey      secret
-	hc          *http.Client
-	local       bool
-	localKey    secret
+	lib      Library
+	base     string
+	host     string
+	scheme   string
+	apiKey   secret
+	hc       *http.Client
+	local    bool
+	localKey secret
+	// serverIDSem lets one goroutine at a time look up the local server ID,
+	// without blocking past a waiter's context. serverIDMu guards serverID.
+	serverIDSem chan struct{}
 	serverIDMu  sync.Mutex
 	serverID    string
 	maxRetries  int
@@ -110,7 +113,9 @@ func WithLocal() Option { return func(c *config) { c.local = true } }
 // WithLocalKey targets the Zotero desktop local API, like WithLocal, and
 // enables writes, which Zotero 10 and later accept. key is a local API key
 // from AuthorizeLocal; zotero.org keys do not work locally. It is sent on
-// writes only, as reads need none.
+// writes only, as reads need none. The client cannot tell Zotero from another
+// program listening on 127.0.0.1:23119 while Zotero is closed, so the key
+// reaches whatever holds that port.
 func WithLocalKey(key string) Option {
 	return func(c *config) { c.local, c.localKey = true, key }
 }
@@ -190,7 +195,7 @@ func New(lib Library, apiKey string, opts ...Option) (*Client, error) {
 
 	return &Client{
 		lib: lib, base: base, host: u.Host, scheme: u.Scheme, apiKey: newSecret(apiKey), hc: &wrapped,
-		local: cfg.local, localKey: newSecret(cfg.localKey), maxRetries: cfg.maxRetries, concurrency: cfg.concurrency, maxBody: maxBodyBytes, log: cfg.log, now: time.Now, sleep: sleepContext,
+		local: cfg.local, localKey: newSecret(cfg.localKey), serverIDSem: make(chan struct{}, 1), maxRetries: cfg.maxRetries, concurrency: cfg.concurrency, maxBody: maxBodyBytes, log: cfg.log, now: time.Now, sleep: sleepContext,
 	}, nil
 }
 
@@ -235,7 +240,11 @@ func (t *authTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	}
 	if r.URL.Host == t.host && r.URL.Scheme == t.scheme {
 		r.Header.Set("Zotero-API-Version", apiVersion)
-		if t.key.set() && (!t.writesOnly || !isRead(r.Method)) {
+		lw, isLocalWrite := r.Context().Value(localWriteKey{}).(localWriteInfo)
+		if isLocalWrite {
+			r.Header.Set("Zotero-Server-ID", lw.serverID)
+		}
+		if t.key.set() && (!t.writesOnly || !isRead(r.Method)) && !lw.keyless {
 			r.Header.Set("Zotero-API-Key", t.key.reveal())
 		}
 	}
@@ -273,9 +282,21 @@ type request struct {
 	length int64
 	// noFollow returns a redirect response to the caller instead of following it.
 	noFollow bool
-	// keyless lets a local-mode write go out without a local key. Only
+	// keyless sends a local-mode write without any local key. Only
 	// AuthorizeLocal, which asks for one, sets it.
 	keyless bool
+	// noRetry returns a 429 or 503 at once instead of retrying it.
+	noRetry bool
+}
+
+// localWriteKey marks a request context as a local-mode write. authTransport
+// adds the server ID, and leaves out the key when keyless, only for requests
+// to the API host, so neither follows a redirect elsewhere.
+type localWriteKey struct{}
+
+type localWriteInfo struct {
+	serverID string
+	keyless  bool
 }
 
 type meta struct {
@@ -329,15 +350,22 @@ func (c *Client) checkWritable() error {
 func isRead(method string) bool { return method == http.MethodGet || method == http.MethodHead }
 
 // localServerID returns the Zotero-Server-ID of the desktop app behind the
-// local API, which Zotero 10 requires on every write. It is read once from
-// GET /api/ and cached; a failure is not cached.
+// local API, which Zotero 10 requires on every write. It is read from
+// GET /api/ and cached until a write fails with 412; a failure is not cached.
 func (c *Client) localServerID(ctx context.Context) (string, error) {
-	c.serverIDMu.Lock()
-	defer c.serverIDMu.Unlock()
-	if c.serverID != "" {
-		return c.serverID, nil
+	if id := c.cachedServerID(); id != "" {
+		return id, nil
 	}
-	resp, err := c.do(ctx, request{method: http.MethodGet, path: "/"})
+	select {
+	case c.serverIDSem <- struct{}{}:
+	case <-ctx.Done():
+		return "", ctx.Err()
+	}
+	defer func() { <-c.serverIDSem }()
+	if id := c.cachedServerID(); id != "" {
+		return id, nil
+	}
+	resp, err := c.do(ctx, request{method: http.MethodGet, path: "/", noRetry: true})
 	if err != nil {
 		return "", fmt.Errorf("zotero: read local server ID: %w", err)
 	}
@@ -347,8 +375,26 @@ func (c *Client) localServerID(ctx context.Context) (string, error) {
 	if id == "" {
 		return "", errors.New("zotero: local API sent no Zotero-Server-ID; writes need Zotero 10 or later")
 	}
+	c.serverIDMu.Lock()
 	c.serverID = id
+	c.serverIDMu.Unlock()
 	return id, nil
+}
+
+func (c *Client) cachedServerID() string {
+	c.serverIDMu.Lock()
+	defer c.serverIDMu.Unlock()
+	return c.serverID
+}
+
+// forgetServerID drops id from the cache, so the next write looks it up
+// again. A 412 on a local write can mean Zotero now has another server ID.
+func (c *Client) forgetServerID(id string) {
+	c.serverIDMu.Lock()
+	defer c.serverIDMu.Unlock()
+	if c.serverID == id {
+		c.serverID = ""
+	}
 }
 
 // do sends r, waiting out any server backoff first and retrying 429 and 503
@@ -372,16 +418,12 @@ func (c *Client) do(ctx context.Context, r request) (*response, error) {
 		return nil, redactError(fmt.Errorf("zotero: %w", err))
 	}
 	api := u.Host == c.host && u.Scheme == c.scheme
+	var serverID string
 	if localWrite && api {
-		id, err := c.localServerID(ctx)
-		if err != nil {
+		if serverID, err = c.localServerID(ctx); err != nil {
 			return nil, err
 		}
-		r.header = r.header.Clone()
-		if r.header == nil {
-			r.header = http.Header{}
-		}
-		r.header.Set("Zotero-Server-ID", id)
+		ctx = context.WithValue(ctx, localWriteKey{}, localWriteInfo{serverID: serverID, keyless: r.keyless})
 	}
 
 	for attempt := 0; ; attempt++ {
@@ -423,7 +465,7 @@ func (c *Client) do(ctx context.Context, r request) (*response, error) {
 		}
 
 		retryable := resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode == http.StatusServiceUnavailable
-		if api && retryable && attempt < c.maxRetries {
+		if api && retryable && !r.noRetry && attempt < c.maxRetries {
 			wait := retryAfter(resp.Header, c.now(), attempt)
 			_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, errorBodyLimit))
 			resp.Body.Close()
@@ -434,6 +476,9 @@ func (c *Client) do(ctx context.Context, r request) (*response, error) {
 		if redirect := r.noFollow && resp.StatusCode/100 == 3; !redirect && (resp.StatusCode < 200 || resp.StatusCode > 299) {
 			defer resp.Body.Close()
 			b, _ := io.ReadAll(io.LimitReader(resp.Body, errorBodyLimit))
+			if serverID != "" && resp.StatusCode == http.StatusPreconditionFailed {
+				c.forgetServerID(serverID)
+			}
 			return nil, &APIError{StatusCode: resp.StatusCode, Method: r.method, URL: shown, Body: strings.TrimSpace(string(b))}
 		}
 		return &response{meta: parseMeta(resp.Header, u), body: resp.Body, status: resp.StatusCode, header: resp.Header, limit: c.maxBody}, nil

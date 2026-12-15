@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -190,7 +191,7 @@ func TestCommandsAgainstTheLocalAPI(t *testing.T) {
 }
 
 func TestAuthorizePrintsTheLocalKey(t *testing.T) {
-	t.Setenv("ZOTERO_LOCAL_KEY", "")
+	t.Setenv("ZOTERO_LOCAL_KEY", "stale-key") // must not be sent to authorize
 	mux := localZotero(t)
 	mux.HandleFunc("GET /api/{$}", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Zotero-Server-ID", "SERVER01")
@@ -325,4 +326,16 @@ func TestServerStringsNeverReachTheTerminalRaw(t *testing.T) {
 	}
 	assertTerminalSafe(t, "api error stdout", out)
 	assertTerminalSafe(t, "api error stderr", errs)
+}
+
+func TestTypedLocalKeyImpliesLocalButTheEnvironmentDoesNot(t *testing.T) {
+	t.Setenv("ZOTERO_LOCAL_KEY", "from-env")
+	g := newGlobals(io.Discard)
+	if err := g.parse(g.flagSet("tags"), nil); err != nil || g.local {
+		t.Fatalf("env key alone switched to local mode: %v %v", g.local, err)
+	}
+	g = newGlobals(io.Discard)
+	if err := g.parse(g.flagSet("tags"), []string{"-local-key", "typed"}); err != nil || !g.local || g.localKey != "typed" {
+		t.Fatalf("typed -local-key: local=%v key=%q err=%v", g.local, g.localKey, err)
+	}
 }

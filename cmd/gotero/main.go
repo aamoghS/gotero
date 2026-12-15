@@ -143,6 +143,10 @@ func (g *globals) noteExplicit(fs *flag.FlagSet) {
 			g.userSet = true
 		case "group":
 			g.groupSet = true
+		case "local-key":
+			// A typed -local-key means local mode; the environment
+			// variable alone does not, so it cannot redirect a cloud command.
+			g.local = true
 		}
 	})
 }
