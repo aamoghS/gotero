@@ -252,6 +252,8 @@ type request struct {
 	header http.Header
 	body   func() (io.ReadCloser, error)
 	length int64
+	// noFollow returns a redirect response to the caller instead of following it.
+	noFollow bool
 }
 
 type meta struct {
@@ -262,8 +264,10 @@ type meta struct {
 
 type response struct {
 	meta
-	body  io.ReadCloser
-	limit int64 // largest body readBody accepts
+	body   io.ReadCloser
+	status int
+	header http.Header
+	limit  int64 // largest body readBody accepts
 }
 
 func bytesBody(b []byte) func() (io.ReadCloser, error) {
@@ -329,7 +333,13 @@ func (c *Client) do(ctx context.Context, r request) (*response, error) {
 			req.ContentLength = r.length
 		}
 
-		resp, err := c.hc.Do(req)
+		hc := c.hc
+		if r.noFollow {
+			cp := *hc
+			cp.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+			hc = &cp
+		}
+		resp, err := hc.Do(req)
 		if err != nil {
 			return nil, redactError(err)
 		}
@@ -349,12 +359,12 @@ func (c *Client) do(ctx context.Context, r request) (*response, error) {
 			c.log.Warn("zotero rate limited, retrying", "method", r.method, "url", shown, "status", resp.StatusCode, "wait", wait, "attempt", attempt+1)
 			continue
 		}
-		if resp.StatusCode < 200 || resp.StatusCode > 299 {
+		if redirect := r.noFollow && resp.StatusCode/100 == 3; !redirect && (resp.StatusCode < 200 || resp.StatusCode > 299) {
 			defer resp.Body.Close()
 			b, _ := io.ReadAll(io.LimitReader(resp.Body, errorBodyLimit))
 			return nil, &APIError{StatusCode: resp.StatusCode, Method: r.method, URL: shown, Body: strings.TrimSpace(string(b))}
 		}
-		return &response{meta: parseMeta(resp.Header, u), body: resp.Body, limit: c.maxBody}, nil
+		return &response{meta: parseMeta(resp.Header, u), body: resp.Body, status: resp.StatusCode, header: resp.Header, limit: c.maxBody}, nil
 	}
 }
 

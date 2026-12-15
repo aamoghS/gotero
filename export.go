@@ -7,8 +7,12 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
+	"os"
 	"path"
 	"path/filepath"
+	"regexp"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -18,12 +22,61 @@ const defaultExportConcurrency = 8
 
 // File streams the stored file of an attachment item. The caller must close
 // the reader.
+//
+// Zotero desktop's local API does not send the bytes. It answers with a
+// redirect to a file:// URL, which an HTTP client cannot follow, so in local
+// mode File opens that file on disk instead.
 func (c *Client) File(ctx context.Context, key string) (io.ReadCloser, error) {
-	resp, err := c.do(ctx, request{method: http.MethodGet, path: c.path("items", key, "file")})
+	resp, err := c.do(ctx, request{method: http.MethodGet, path: c.path("items", key, "file"), noFollow: c.local})
 	if err != nil {
 		return nil, err
 	}
+	if c.local && resp.status/100 == 3 {
+		resp.body.Close()
+		return openFileURL(resp.header.Get("Location"))
+	}
 	return resp.body, nil
+}
+
+// openFileURL opens the regular file a file:// URL names.
+func openFileURL(raw string) (io.ReadCloser, error) {
+	p, err := fileURLPath(raw)
+	if err != nil {
+		return nil, err
+	}
+	f, err := os.Open(p)
+	if err != nil {
+		return nil, err
+	}
+	if info, err := f.Stat(); err != nil || !info.Mode().IsRegular() {
+		f.Close()
+		return nil, fmt.Errorf("zotero: local API pointed at %s, which is not a regular file", p)
+	}
+	return f, nil
+}
+
+var windowsDrive = regexp.MustCompile(`^[A-Za-z]:$`)
+
+// fileURLPath converts a file:// URL to a path. On Windows both
+// file:///C:/dir/a.pdf and file://C:/dir/a.pdf name C:\dir\a.pdf.
+func fileURLPath(raw string) (string, error) {
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme != "file" {
+		return "", fmt.Errorf("zotero: local API redirected to something other than a file URL")
+	}
+	p := u.Path
+	switch {
+	case windowsDrive.MatchString(u.Host):
+		p = u.Host + p
+	case u.Host != "" && u.Host != "localhost":
+		return "", fmt.Errorf("zotero: local API redirected to a file on host %q", u.Host)
+	case runtime.GOOS == "windows" && len(p) >= 3 && p[0] == '/' && p[2] == ':':
+		p = p[1:]
+	}
+	if p == "" || p == "/" {
+		return "", errors.New("zotero: local API redirected to a URL with no file path")
+	}
+	return filepath.FromSlash(p), nil
 }
 
 // Dump saves the stored file of an attachment item into dir and returns its

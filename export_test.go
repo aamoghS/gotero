@@ -4,10 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -817,5 +820,79 @@ func TestExportReturnsAnErrorWhenChildrenCannotBeListed(t *testing.T) {
 	_, err := env.ExportCollection(t.Context(), "Papers", t.TempDir(), ExportOptions{})
 	if err == nil || !strings.Contains(err.Error(), "PARENT01") {
 		t.Fatalf("err = %v, want the failed children listing of PARENT01", err)
+	}
+}
+
+func TestLocalModeFilesComeFromTheFileURLTheAPIRedirectsTo(t *testing.T) {
+	stored := filepath.Join(t.TempDir(), "storage dir", "Local Paper.pdf")
+	if err := os.MkdirAll(filepath.Dir(stored), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(stored, []byte("local pdf bytes"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	slashed := filepath.ToSlash(stored)
+	location := (&url.URL{Scheme: "file", Path: "/" + strings.TrimPrefix(slashed, "/")}).String()
+
+	var redirectTo atomic.Value
+	redirectTo.Store(location)
+	env := newEnvFor(t, Library{Type: UserLibrary, ID: "0"}, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/users/0/items/ATT00001":
+			writeJSON(w, 200, attJSON("ATT00001", "", "Local Paper.pdf", "imported_file", "local pdf bytes"))
+		case "/users/0/items/ATT00001/file":
+			w.Header().Set("Location", redirectTo.Load().(string))
+			w.WriteHeader(http.StatusFound)
+		default:
+			http.NotFound(w, r)
+		}
+	}), WithLocal())
+
+	rc, err := env.File(t.Context(), "ATT00001")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := io.ReadAll(rc)
+	rc.Close()
+	if string(b) != "local pdf bytes" {
+		t.Fatalf("File read %q", b)
+	}
+
+	dir := t.TempDir()
+	p, err := env.Dump(t.Context(), "ATT00001", dir)
+	if err != nil || readFile(t, p) != "local pdf bytes" || filepath.Base(p) != "Local Paper.pdf" {
+		t.Fatalf("Dump = %q, %v", p, err)
+	}
+
+	for _, bad := range []string{"http://127.0.0.1:1/x.pdf", "file://otherhost/share/x.pdf", (&url.URL{Scheme: "file", Path: "/" + strings.TrimPrefix(filepath.ToSlash(dir), "/")}).String()} {
+		redirectTo.Store(bad)
+		if rc, err := env.File(t.Context(), "ATT00001"); err == nil {
+			rc.Close()
+			t.Errorf("File followed a redirect to %q", bad)
+		}
+	}
+}
+
+func TestFileURLPath(t *testing.T) {
+	tests := []struct{ in, want string }{
+		{"file:///home/me/Zotero/storage/ABCD1234/a%20b.pdf", "/home/me/Zotero/storage/ABCD1234/a b.pdf"},
+		{"file://localhost/tmp/a.pdf", "/tmp/a.pdf"},
+	}
+	if runtime.GOOS == "windows" {
+		tests = []struct{ in, want string }{
+			{"file:///C:/Users/me/Zotero/storage/ABCD1234/a%20b.pdf", `C:\Users\me\Zotero\storage\ABCD1234\a b.pdf`},
+			{"file://C:/Users/me/a.pdf", `C:\Users\me\a.pdf`},
+			{"file://localhost/C:/a.pdf", `C:\a.pdf`},
+		}
+	}
+	for _, tt := range tests {
+		if got, err := fileURLPath(tt.in); err != nil || got != tt.want {
+			t.Errorf("fileURLPath(%q) = %q, %v; want %q", tt.in, got, err, tt.want)
+		}
+	}
+	for _, bad := range []string{"", "http://x/a.pdf", "file://server/share/a.pdf", "file:///", "%zz"} {
+		if got, err := fileURLPath(bad); err == nil {
+			t.Errorf("fileURLPath(%q) = %q, want an error", bad, got)
+		}
 	}
 }
