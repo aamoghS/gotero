@@ -12,6 +12,7 @@ import (
 var (
 	ErrNotModified          = errors.New("zotero: not modified since the given version")
 	ErrBadRequest           = errors.New("zotero: bad request")
+	ErrUnauthorized         = errors.New("zotero: unauthorized (missing or unknown key)")
 	ErrForbidden            = errors.New("zotero: forbidden")
 	ErrNotFound             = errors.New("zotero: not found")
 	ErrConflict             = errors.New("zotero: conflict")
@@ -24,7 +25,7 @@ var (
 
 // Errors raised by the client before any request is sent.
 var (
-	ErrReadOnly      = errors.New("zotero: library is read-only in local mode")
+	ErrReadOnly      = errors.New("zotero: library is read-only in local mode without WithLocalKey")
 	ErrNotUserLib    = errors.New("zotero: operation requires a user library")
 	ErrNoStoredFile  = errors.New("zotero: attachment has no stored file")
 	errMissingHeader = errors.New("zotero: response has no Total-Results header")
@@ -33,6 +34,7 @@ var (
 var statusSentinels = map[int]error{
 	http.StatusNotModified:           ErrNotModified,
 	http.StatusBadRequest:            ErrBadRequest,
+	http.StatusUnauthorized:          ErrUnauthorized,
 	http.StatusForbidden:             ErrForbidden,
 	http.StatusNotFound:              ErrNotFound,
 	http.StatusConflict:              ErrConflict,

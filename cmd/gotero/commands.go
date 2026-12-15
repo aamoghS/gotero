@@ -192,3 +192,31 @@ func uploadCmd(ctx context.Context, g *globals, args []string, out io.Writer) er
 	}
 	return nil
 }
+
+func authorizeCmd(ctx context.Context, g *globals, args []string, out io.Writer) error {
+	fs := g.flagSet("authorize")
+	app := fs.String("app", "gotero", "app name Zotero shows in its permission dialog")
+	if err := g.parse(fs, args); err != nil {
+		return err
+	}
+	if fs.NArg() != 0 {
+		return errUsage
+	}
+	// AuthorizeLocal never sends a key; clearing it also keeps the client
+	// read-only, as the authorize request is its only write.
+	g.local, g.localKey = true, ""
+	c, err := g.client()
+	if err != nil {
+		return err
+	}
+	fmt.Fprintln(g.stderr, "waiting for the answer in Zotero's permission dialog...")
+	k, err := c.AuthorizeLocal(ctx, *app)
+	if err != nil {
+		return err
+	}
+	if !k.Remember {
+		fmt.Fprintln(g.stderr, "note: this key is single-use; choose Always Allow for a key that lasts")
+	}
+	fmt.Fprintln(out, visible(k.Key))
+	return nil
+}
