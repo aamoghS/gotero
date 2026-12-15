@@ -72,7 +72,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "usage: gotero %s\n", cmd.usage)
 		return 2
 	}
-	fmt.Fprintln(stderr, "gotero:", err)
+	fmt.Fprintln(stderr, "gotero:", visible(err.Error()))
 	if errors.Is(err, gotero.ErrForbidden) && g.apiKey == "" {
 		fmt.Fprintln(stderr, "gotero: no API key was given; set -api-key or ZOTERO_API_KEY")
 	}

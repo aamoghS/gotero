@@ -27,7 +27,7 @@ func exportCmd(ctx context.Context, g *globals, args []string, out io.Writer) er
 	rep, err := c.ExportCollection(ctx, fs.Arg(0), *dir, gotero.ExportOptions{Concurrency: *concurrency})
 	fmt.Fprintf(out, "downloaded %d, skipped %d, failed %d\n", rep.Downloaded, rep.Skipped, rep.Failed)
 	for _, e := range rep.Errors {
-		fmt.Fprintln(g.stderr, "failed:", e)
+		fmt.Fprintln(g.stderr, "failed:", visible(e.Error()))
 	}
 	if err != nil {
 		return err
@@ -67,7 +67,7 @@ func printTree(out io.Writer, nodes []*gotero.CollectionNode, depth int) {
 				continue
 			}
 			seen[n] = true
-			fmt.Fprintf(out, "%s%s  %s  (%d items)\n", strings.Repeat("  ", depth), n.Data.Name, n.Key, n.Meta.NumItems)
+			fmt.Fprintf(out, "%s%s  %s  (%d items)\n", strings.Repeat("  ", depth), visible(n.Data.Name), visible(n.Key), n.Meta.NumItems)
 			walk(n.Children, depth+1)
 		}
 	}
@@ -151,7 +151,7 @@ func tagsCmd(ctx context.Context, g *globals, args []string, out io.Writer) erro
 		if err != nil {
 			return err
 		}
-		fmt.Fprintf(out, "%s\t%d\n", tag.Tag, tag.Meta.NumItems)
+		fmt.Fprintf(out, "%s\t%d\n", visible(tag.Tag), tag.Meta.NumItems)
 	}
 	return nil
 }
@@ -176,13 +176,13 @@ func uploadCmd(ctx context.Context, g *globals, args []string, out io.Writer) er
 	}
 	res, err := c.UploadAttachments(ctx, fs.Args(), *parent)
 	for _, f := range res.Success {
-		fmt.Fprintf(out, "uploaded   %s  %s\n", f.Path, f.Key)
+		fmt.Fprintf(out, "uploaded   %s  %s\n", visible(f.Path), visible(f.Key))
 	}
 	for _, f := range res.Unchanged {
-		fmt.Fprintf(out, "unchanged  %s  %s\n", f.Path, f.Key)
+		fmt.Fprintf(out, "unchanged  %s  %s\n", visible(f.Path), visible(f.Key))
 	}
 	for _, f := range res.Failure {
-		fmt.Fprintf(g.stderr, "failed     %s: %v\n", f.Path, f.Err)
+		fmt.Fprintf(g.stderr, "failed     %s: %s\n", visible(f.Path), visible(f.Err.Error()))
 	}
 	if err != nil {
 		return err

@@ -202,3 +202,99 @@ func TestPrintTreeStopsOnCycles(t *testing.T) {
 		t.Fatalf("printed %d lines, want one per collection:\n%s", got, out.String())
 	}
 }
+
+const evil = "\x1b]52;c;ZXZpbA==\x07\x1b[2J\u009b31m\x7f\xff"
+
+// assertTerminalSafe fails if s holds a byte a terminal would act on: C0
+// controls other than the newline and tab the CLI prints itself, DEL, C1
+// controls (as U+0080-U+009F or the raw 0x9b byte).
+func assertTerminalSafe(t *testing.T, what, s string) {
+	t.Helper()
+	for i := 0; i < len(s); i++ {
+		if c := s[i]; (c < 0x20 && c != '\n' && c != '\t') || c == 0x7f || c == 0x9b {
+			t.Errorf("%s holds raw byte 0x%02x: %q", what, c, s)
+			return
+		}
+	}
+	for _, r := range s {
+		if r >= 0x80 && r <= 0x9f {
+			t.Errorf("%s holds rune U+%04X: %q", what, r, s)
+			return
+		}
+	}
+}
+
+func TestVisible(t *testing.T) {
+	tests := []struct{ in, want string }{
+		{"plain ünïcode", "plain ünïcode"},
+		{"a\tb\nc\rd", `a\x09b\x0ac\x0dd`},
+		{"\x1b]52;c;Zg==\x07", `\x1b]52;c;Zg==\x07`},
+		{"\x7f\u0080\u009b\u009f", `\x7f\u0080\u009b\u009f`},
+		{"bad\xff\xfe", `bad\xff\xfe`},
+		{"\u00a0ok", "\u00a0ok"},
+	}
+	for _, tt := range tests {
+		if got := visible(tt.in); got != tt.want {
+			t.Errorf("visible(%q) = %q, want %q", tt.in, got, tt.want)
+		}
+	}
+}
+
+func TestServerStringsNeverReachTheTerminalRaw(t *testing.T) {
+	mux := localZotero(t)
+	failCollections := false
+	mux.HandleFunc("GET /api/users/0/collections", func(w http.ResponseWriter, r *http.Request) {
+		if failCollections {
+			http.Error(w, "denied "+evil, http.StatusBadRequest)
+			return
+		}
+		jsonReply(w, []any{map[string]any{"key": "ROOT0001", "meta": map[string]any{"numItems": 1},
+			"data": map[string]any{"key": "ROOT0001", "name": "Papers" + evil, "parentCollection": false}}})
+	})
+	mux.HandleFunc("GET /api/users/0/tags", func(w http.ResponseWriter, r *http.Request) {
+		jsonReply(w, []any{map[string]any{"tag": "tag" + evil, "meta": map[string]any{"numItems": 4}}})
+	})
+	mux.HandleFunc("GET /api/users/0/collections/ROOT0001/items/top", func(w http.ResponseWriter, r *http.Request) {
+		jsonReply(w, []any{map[string]any{"key": "ATT00001", "data": map[string]any{
+			"key": "ATT00001", "itemType": "attachment", "linkMode": "imported_file", "contentType": "application/pdf", "filename": "a" + evil + ".pdf",
+		}}})
+	})
+	mux.HandleFunc("GET /api/users/0/items/ATT00001/file", func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "no file "+evil, http.StatusBadRequest)
+	})
+
+	run1 := func(args ...string) (int, string, string) {
+		var out, errb bytes.Buffer
+		code := run(context.Background(), append([]string{"-local"}, args...), &out, &errb)
+		return code, out.String(), errb.String()
+	}
+
+	code, out, errs := run1("collections")
+	if code != 0 || !strings.Contains(out, `Papers\x1b]52;c;ZXZpbA==\x07`) {
+		t.Fatalf("collections: %d %q %q", code, out, errs)
+	}
+	assertTerminalSafe(t, "collections stdout", out)
+	assertTerminalSafe(t, "collections stderr", errs)
+
+	code, out, errs = run1("tags")
+	if code != 0 || !strings.Contains(out, `tag\x1b]52;c;`) {
+		t.Fatalf("tags: %d %q %q", code, out, errs)
+	}
+	assertTerminalSafe(t, "tags stdout", out)
+	assertTerminalSafe(t, "tags stderr", errs)
+
+	code, out, errs = run1("export", "-output-dir", t.TempDir(), "Papers"+evil)
+	if code != 1 || !strings.Contains(errs, `\x1b`) {
+		t.Fatalf("export: %d %q %q", code, out, errs)
+	}
+	assertTerminalSafe(t, "export stdout", out)
+	assertTerminalSafe(t, "export stderr", errs)
+
+	failCollections = true
+	code, out, errs = run1("collections")
+	if code != 1 || !strings.Contains(errs, `denied \x1b]52`) {
+		t.Fatalf("api error: %d %q %q", code, out, errs)
+	}
+	assertTerminalSafe(t, "api error stdout", out)
+	assertTerminalSafe(t, "api error stderr", errs)
+}
