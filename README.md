@@ -3,7 +3,8 @@
 A Go client for the [Zotero Web API v3](https://www.zotero.org/support/dev/web_api/v3/start), plus a command line tool that exports collections as PDFs.
 
 - Reads items, collections, tags, searches, groups, full text and the item schema.
-- Writes items, collections, searches, tags and attachments, in chunks of 50 with version checks.
+- Writes items, collections, searches, tags, library settings and attachments, in chunks of 50 with version checks.
+- Conditional reads that return `ErrNotModified` when nothing changed.
 - User and group libraries, and the read-only local API of Zotero desktop.
 - Pagination, `Backoff` and `Retry-After` handling, and typed errors.
 - Standard library only.
@@ -52,7 +53,19 @@ bib, err := c.CollectionItems("ABCD2345", nil).Format(ctx, "bibtex")
 
 `Collect` gathers all items into a slice and `Total` returns the match count without downloading the items. Nil `*Params` is fine everywhere.
 
-Other reads: `Item`, `Children`, `Collections`, `CollectionsSub`, `AllCollections` (a sorted tree), `Tags`, `Searches`, `Groups`, `KeyInfo`, `Deleted`, `FullText`, `ItemVersions`, `File`, `Dump`, and the schema calls `ItemTypes`, `ItemFields` and `ItemTemplate`.
+Other reads: `Item`, `Children`, `Collections`, `CollectionsSub`, `AllCollections` (a sorted tree), `Tags`, `Searches`, `Groups`, `KeyInfo`, `Deleted`, `FullText`, `ItemVersions`, `Settings`, `Setting`, `File`, `Dump`, and the schema calls `ItemTypes`, `ItemFields` and `ItemTemplate`.
+
+### Conditional reads
+
+Set `Params.IfModifiedSinceVersion` to the version you last saw. It is sent as the `If-Modified-Since-Version` header, and a `304 Not Modified` comes back as `gotero.ErrNotModified`. A 304 is not retried. `All`, `Collect` and `FormatAll` send the header on the first page only. For `Item` the value is the item's version; for lists it is the library version. `Settings` and `Setting` take `gotero.IfModifiedSince(version)` instead, because they have no `Params`. `Collection` takes neither, so it has no conditional form.
+
+```go
+page, err := c.Items(&gotero.Params{IfModifiedSinceVersion: lastSeen}).Page(ctx)
+if errors.Is(err, gotero.ErrNotModified) {
+	return cached, nil // nothing changed since lastSeen
+}
+lastSeen = page.LastModifiedVersion
+```
 
 ### Write
 
@@ -73,6 +86,27 @@ version, err := c.UpdateItem(ctx, item) // sends If-Unmodified-Since-Version
 
 Fields without a struct field, such as `publisher` or Zotero's own `extra`, live in `ItemData.Fields`; read them with `Field(name)` and set them with `SetField(name, value)`. An item built by hand leaves empty fields out of the JSON, so call `Clear(name)` to send a field's empty value (`""`, `[]` or `{}`) and remove its content. Setting `Tags` or another list to nil on an item you read does the same. Copying an `ItemData` shares its maps and slices; `SetField` and `Clear` copy before they write, and `Clone` gives a fully independent copy to change in place.
 Writes are split at 50 objects per request. `WriteResult` maps the `int` index of each object in your slice to its outcome (`res.Success[0]`, `res.Failed[3]`), whatever chunk it travelled in. `AddToCollection`, `RemoveFromCollection` and `AddTags` skip items that need no change, and those appear in no map. Creates carry a `Zotero-Write-Token`, so a retried request cannot create duplicates. A stale version returns an error that matches `gotero.ErrPreconditionFailed`. Pass `gotero.IfVersion(n)` to make a bulk write conditional on the library version.
+
+`UpdateItem` patches only what you send. `ReplaceItem` and `ReplaceCollection` use `PUT` and replace the whole object: a field the data leaves out is removed on the server, and empty tags, collections and relations are sent as empty so they are cleared. Both send the object's version as `If-Unmodified-Since-Version`, or the one you give with `IfVersion`, which for these single-object writes names the object's version. They return the new version.
+
+```go
+item.Data.Tags = nil
+version, err := c.ReplaceItem(ctx, item)
+version, err = c.ReplaceCollection(ctx, col)
+
+// Saved searches are updated by key and version, 50 per request.
+res, err := c.UpdateSearches(ctx, searches)
+```
+
+Library settings such as `tagColors` are `Setting` values: raw JSON in `Value` and the `Version` it last changed at.
+
+```go
+settings, libVersion, err := c.Settings(ctx)
+version, err := c.SetSettings(ctx, map[string]gotero.Setting{"tagColors": {Value: raw}}, gotero.IfVersion(libVersion))
+version, err = c.DeleteSetting(ctx, "tagColors")
+```
+
+`SetSettings` and `DeleteSetting` need the library version. Without `IfVersion` they fetch the current one first. A `Setting` you read keeps its `Version` and sends it back; one built by hand sends none. Settings work in user and group libraries.
 
 ### Upload files
 
@@ -109,7 +143,7 @@ if errors.As(err, &apiErr) {
 }
 ```
 
-Sentinels: `ErrBadRequest`, `ErrForbidden`, `ErrNotFound`, `ErrConflict`, `ErrPreconditionFailed`, `ErrRequestTooLarge`, `ErrPreconditionRequired`, `ErrTooManyRequests`, `ErrServiceUnavailable`. Local mode returns `ErrReadOnly` from every write.
+Sentinels: `ErrNotModified`, `ErrBadRequest`, `ErrForbidden`, `ErrNotFound`, `ErrConflict`, `ErrPreconditionFailed`, `ErrRequestTooLarge`, `ErrPreconditionRequired`, `ErrTooManyRequests`, `ErrServiceUnavailable`. Local mode returns `ErrReadOnly` from every write.
 
 ### Rate limits and keys
 

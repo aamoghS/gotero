@@ -467,9 +467,9 @@ func (c *Client) patchItems(ctx context.Context, items []Item, opts []WriteOptio
 }
 
 // SetSettings creates or updates library settings in one request and returns
-// the library version afterwards. A Setting's Version, when not 0, must match
-// the stored setting. Unless IfVersion is given the current library version is
-// fetched first, because Zotero's own client always sends one.
+// the library version afterwards. A Setting's Version is sent when it is not 0.
+// Unless IfVersion is given the current library version is fetched first,
+// because Zotero's own client always sends one.
 func (c *Client) SetSettings(ctx context.Context, settings map[string]Setting, opts ...WriteOption) (int, error) {
 	if err := c.checkWritable(); err != nil {
 		return 0, err
