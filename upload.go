@@ -190,6 +190,19 @@ func mediaTypeOf(name string) (mediaType, charset string) {
 	return mt, params["charset"]
 }
 
+// resolveURL makes raw absolute against the API base.
+func (c *Client) resolveURL(raw string) (string, error) {
+	ref, err := url.Parse(raw)
+	if err != nil {
+		return "", errors.New("upload URL is invalid")
+	}
+	base, err := url.Parse(c.base)
+	if err != nil {
+		return "", err
+	}
+	return base.ResolveReference(ref).String(), nil
+}
+
 // checkStorageURL refuses to send a file to a storage URL that is not https,
 // unless the client itself talks plain http (a proxy or a test server).
 func (c *Client) checkStorageURL(raw string) error {
@@ -227,12 +240,18 @@ func (c *Client) uploadFile(ctx context.Context, key string, f localFile) (uncha
 	if auth.URL == "" || auth.UploadKey == "" {
 		return false, fmt.Errorf("zotero: authorize upload: response has no upload URL")
 	}
-	if err := c.checkStorageURL(auth.URL); err != nil {
+	// The local API answers with a path on itself, such as
+	// /api/local/uploads/<key>; zotero.org with an absolute storage URL.
+	target, err := c.resolveURL(auth.URL)
+	if err == nil {
+		err = c.checkStorageURL(target)
+	}
+	if err != nil {
 		return false, fmt.Errorf("zotero: authorize upload: %w", err)
 	}
 
 	send := request{
-		method: http.MethodPost, rawURL: auth.URL,
+		method: http.MethodPost, rawURL: target,
 		header: http.Header{"Content-Type": {auth.ContentType}},
 		length: int64(len(auth.Prefix)) + f.size + int64(len(auth.Suffix)),
 		body: func() (io.ReadCloser, error) {

@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"net/http"
 	"slices"
 	"strings"
 )
@@ -28,11 +29,18 @@ func (c *Client) CollectionsSub(key string, p *Params) List[Collection] {
 
 // Collection fetches one collection by key.
 func (c *Client) Collection(ctx context.Context, key string) (Collection, error) {
+	return c.CollectionIfModified(ctx, key, 0)
+}
+
+// CollectionIfModified fetches one collection by key if its version is newer
+// than version, and fails with ErrNotModified otherwise. A version of 0 or
+// less fetches unconditionally, like Collection.
+func (c *Client) CollectionIfModified(ctx context.Context, key string, version int) (Collection, error) {
 	var col Collection
 	if err := checkKeys(key); err != nil {
 		return col, err
 	}
-	_, err := c.getJSON(ctx, c.path("collections", key), nil, &col)
+	_, err := c.doJSON(ctx, request{method: http.MethodGet, path: c.path("collections", key), header: (&Params{IfModifiedSinceVersion: version}).header()}, &col)
 	return col, err
 }
 

@@ -18,6 +18,9 @@
 // the API host, and maps failure statuses to errors that match sentinels such
 // as ErrNotFound with errors.Is.
 //
+// WithLocal reads from the Zotero desktop local API. WithLocalKey, with a key
+// from AuthorizeLocal, also writes through it on Zotero 10 and later.
+//
 // ExportCollection mirrors a collection tree to disk as PDFs, and
 // UploadAttachments uploads local files as stored attachments. Both run their
 // per-file work concurrently.

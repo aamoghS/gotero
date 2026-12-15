@@ -3,8 +3,10 @@ package gotero
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strconv"
 )
 
@@ -19,7 +21,7 @@ type Setting struct {
 // ReadOption customises a single-object read, such as Setting.
 type ReadOption func(*readConfig)
 
-type readConfig struct{ ifModifiedSince int }
+type readConfig struct{ ifModifiedSince, since int }
 
 // IfModifiedSince makes a read conditional on the data having changed after
 // version v (If-Modified-Since-Version), and fails it with ErrNotModified
@@ -27,11 +29,19 @@ type readConfig struct{ ifModifiedSince int }
 // version. It is the option form of Params.IfModifiedSinceVersion.
 func IfModifiedSince(v int) ReadOption { return func(c *readConfig) { c.ifModifiedSince = v } }
 
-func readHeader(opts []ReadOption) http.Header {
+// Since limits Settings to the settings changed after library version v
+// (the since query parameter). Setting refuses it.
+func Since(v int) ReadOption { return func(c *readConfig) { c.since = v } }
+
+func readOptions(opts []ReadOption) readConfig {
 	var cfg readConfig
 	for _, o := range opts {
 		o(&cfg)
 	}
+	return cfg
+}
+
+func (cfg readConfig) header() http.Header {
 	if cfg.ifModifiedSince <= 0 {
 		return nil
 	}
@@ -57,10 +67,16 @@ func checkSettingKey(key string) error {
 }
 
 // Settings returns every setting of the library, keyed by name, and the
-// library version the response reports.
+// library version the response reports. With Since it returns only the
+// settings changed after that version.
 func (c *Client) Settings(ctx context.Context, opts ...ReadOption) (map[string]Setting, int, error) {
+	cfg := readOptions(opts)
+	var q url.Values
+	if cfg.since > 0 {
+		q = url.Values{"since": {strconv.Itoa(cfg.since)}}
+	}
 	var out map[string]Setting
-	m, err := c.doJSON(ctx, request{method: http.MethodGet, path: c.path("settings"), header: readHeader(opts)}, &out)
+	m, err := c.doJSON(ctx, request{method: http.MethodGet, path: c.path("settings"), query: q, header: cfg.header()}, &out)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -75,7 +91,11 @@ func (c *Client) Setting(ctx context.Context, key string, opts ...ReadOption) (S
 	if err := checkSettingKey(key); err != nil {
 		return Setting{}, err
 	}
+	cfg := readOptions(opts)
+	if cfg.since != 0 {
+		return Setting{}, errors.New("zotero: Since applies to Settings, not Setting")
+	}
 	var s Setting
-	_, err := c.doJSON(ctx, request{method: http.MethodGet, path: c.path("settings", key), header: readHeader(opts)}, &s)
+	_, err := c.doJSON(ctx, request{method: http.MethodGet, path: c.path("settings", key), header: cfg.header()}, &s)
 	return s, err
 }

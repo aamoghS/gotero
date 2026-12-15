@@ -62,6 +62,9 @@ type Client struct {
 	apiKey      secret
 	hc          *http.Client
 	local       bool
+	localKey    secret
+	serverIDMu  sync.Mutex
+	serverID    string
 	maxRetries  int
 	concurrency int
 	maxBody     int64
@@ -75,6 +78,7 @@ type config struct {
 	hc          *http.Client
 	baseURL     string
 	local       bool
+	localKey    string
 	maxRetries  int
 	concurrency int
 	userAgent   string
@@ -97,9 +101,19 @@ func WithHTTPClient(hc *http.Client) Option {
 // WithBaseURL overrides the API root, for proxies and tests.
 func WithBaseURL(u string) Option { return func(c *config) { c.baseURL = u } }
 
-// WithLocal targets the Zotero desktop local API. It is read-only, needs no
-// API key, and always uses user ID 0 for the user library.
+// WithLocal targets the Zotero desktop local API. It always uses user ID 0
+// for the user library and never sends the apiKey given to New, so a
+// zotero.org key cannot reach whatever listens on the local port. Without
+// WithLocalKey the library is read-only and writes fail with ErrReadOnly.
 func WithLocal() Option { return func(c *config) { c.local = true } }
+
+// WithLocalKey targets the Zotero desktop local API, like WithLocal, and
+// enables writes, which Zotero 10 and later accept. key is a local API key
+// from AuthorizeLocal; zotero.org keys do not work locally. It is sent on
+// writes only, as reads need none.
+func WithLocalKey(key string) Option {
+	return func(c *config) { c.local, c.localKey = true, key }
+}
 
 // WithMaxRetries bounds how often a 429 or 503 response is retried.
 func WithMaxRetries(n int) Option { return func(c *config) { c.maxRetries = max(n, 0) } }
@@ -170,13 +184,13 @@ func New(lib Library, apiKey string, opts ...Option) (*Client, error) {
 	}
 	key := newSecret(apiKey)
 	if cfg.local {
-		key = secret{}
+		key = newSecret(cfg.localKey)
 	}
-	wrapped.Transport = &authTransport{base: next, host: u.Host, scheme: u.Scheme, key: key, userAgent: cfg.userAgent}
+	wrapped.Transport = &authTransport{base: next, host: u.Host, scheme: u.Scheme, key: key, writesOnly: cfg.local, userAgent: cfg.userAgent}
 
 	return &Client{
 		lib: lib, base: base, host: u.Host, scheme: u.Scheme, apiKey: newSecret(apiKey), hc: &wrapped,
-		local: cfg.local, maxRetries: cfg.maxRetries, concurrency: cfg.concurrency, maxBody: maxBodyBytes, log: cfg.log, now: time.Now, sleep: sleepContext,
+		local: cfg.local, localKey: newSecret(cfg.localKey), maxRetries: cfg.maxRetries, concurrency: cfg.concurrency, maxBody: maxBodyBytes, log: cfg.log, now: time.Now, sleep: sleepContext,
 	}, nil
 }
 
@@ -205,11 +219,13 @@ func sleepContext(ctx context.Context, d time.Duration) error {
 // the headers are added per round trip on a clone, a redirect to another host
 // never inherits them.
 type authTransport struct {
-	base      http.RoundTripper
-	host      string
-	scheme    string
-	key       secret
-	userAgent string
+	base   http.RoundTripper
+	host   string
+	scheme string
+	key    secret
+	// writesOnly sends the key only with methods other than GET and HEAD.
+	writesOnly bool
+	userAgent  string
 }
 
 func (t *authTransport) RoundTrip(req *http.Request) (*http.Response, error) {
@@ -219,7 +235,7 @@ func (t *authTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	}
 	if r.URL.Host == t.host && r.URL.Scheme == t.scheme {
 		r.Header.Set("Zotero-API-Version", apiVersion)
-		if t.key.set() {
+		if t.key.set() && (!t.writesOnly || !isRead(r.Method)) {
 			r.Header.Set("Zotero-API-Key", t.key.reveal())
 		}
 	}
@@ -257,6 +273,9 @@ type request struct {
 	length int64
 	// noFollow returns a redirect response to the caller instead of following it.
 	noFollow bool
+	// keyless lets a local-mode write go out without a local key. Only
+	// AuthorizeLocal, which asks for one, sets it.
+	keyless bool
 }
 
 type meta struct {
@@ -301,17 +320,43 @@ func checkKeys(keys ...string) error {
 }
 
 func (c *Client) checkWritable() error {
-	if c.local {
+	if c.local && !c.localKey.set() {
 		return ErrReadOnly
 	}
 	return nil
+}
+
+func isRead(method string) bool { return method == http.MethodGet || method == http.MethodHead }
+
+// localServerID returns the Zotero-Server-ID of the desktop app behind the
+// local API, which Zotero 10 requires on every write. It is read once from
+// GET /api/ and cached; a failure is not cached.
+func (c *Client) localServerID(ctx context.Context) (string, error) {
+	c.serverIDMu.Lock()
+	defer c.serverIDMu.Unlock()
+	if c.serverID != "" {
+		return c.serverID, nil
+	}
+	resp, err := c.do(ctx, request{method: http.MethodGet, path: "/"})
+	if err != nil {
+		return "", fmt.Errorf("zotero: read local server ID: %w", err)
+	}
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.body, errorBodyLimit))
+	resp.body.Close()
+	id := resp.header.Get("Zotero-Server-ID")
+	if id == "" {
+		return "", errors.New("zotero: local API sent no Zotero-Server-ID; writes need Zotero 10 or later")
+	}
+	c.serverID = id
+	return id, nil
 }
 
 // do sends r, waiting out any server backoff first and retrying 429 and 503
 // responses. A non-2xx final status becomes an *APIError. On success the
 // caller owns and must close response.body.
 func (c *Client) do(ctx context.Context, r request) (*response, error) {
-	if c.local && r.method != http.MethodGet && r.method != http.MethodHead {
+	localWrite := c.local && !isRead(r.method)
+	if localWrite && !r.keyless && !c.localKey.set() {
 		return nil, ErrReadOnly
 	}
 	target := r.rawURL
@@ -327,6 +372,17 @@ func (c *Client) do(ctx context.Context, r request) (*response, error) {
 		return nil, redactError(fmt.Errorf("zotero: %w", err))
 	}
 	api := u.Host == c.host && u.Scheme == c.scheme
+	if localWrite && api {
+		id, err := c.localServerID(ctx)
+		if err != nil {
+			return nil, err
+		}
+		r.header = r.header.Clone()
+		if r.header == nil {
+			r.header = http.Header{}
+		}
+		r.header.Set("Zotero-Server-ID", id)
+	}
 
 	for attempt := 0; ; attempt++ {
 		if api {
