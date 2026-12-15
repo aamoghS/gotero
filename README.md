@@ -1,1 +1,135 @@
-Gotero is an open-source Go client for interacting with the Zotero API . It enables users to fetch Zotero collections and download PDFs concurrently, making it easy to automate and manage research libraries programmatically.
+# gotero
+
+A Go client for the [Zotero Web API v3](https://www.zotero.org/support/dev/web_api/v3/start), plus a command line tool that exports collections as PDFs.
+
+- Reads items, collections, tags, searches, groups, full text and the item schema.
+- Writes items, collections, searches, tags and attachments, in chunks of 50 with version checks.
+- User and group libraries, and the read-only local API of Zotero desktop.
+- Pagination, `Backoff` and `Retry-After` handling, and typed errors.
+- Standard library only.
+
+## Install
+
+```sh
+go get github.com/aamoghS/gotero/v3
+```
+
+The library needs Go 1.27. To install the command:
+
+```sh
+go install github.com/aamoghS/gotero/v3/cmd/gotero@latest
+```
+
+## Library
+
+Build a client for one library. `apiKey` can be empty for public libraries.
+
+```go
+c, err := gotero.New(gotero.Library{Type: gotero.GroupLibrary, ID: "123456"}, apiKey)
+```
+
+Use `gotero.UserLibrary` for a personal library, and pass `gotero.WithLocal()` to read from Zotero desktop on `localhost:23119`. Other options are `WithHTTPClient`, `WithBaseURL`, `WithMaxRetries`, `WithUserAgent`, `WithLogger` and `WithConcurrency`.
+
+### Read
+
+Every list endpoint returns a lazy `List[T]`. Nothing is requested until you call a method on it.
+
+```go
+// One page, with the total from the Total-Results header.
+page, err := c.Items(&gotero.Params{Q: "ocean", Limit: 25}).Page(ctx)
+
+// Every item. Follows the pages for you and stops fetching when you break.
+for item, err := range c.Top(&gotero.Params{Tag: []string{"to-read"}}).All(ctx) {
+	if err != nil {
+		return err
+	}
+	fmt.Println(item.Data.Title)
+}
+
+// Bibliography formats come back raw.
+bib, err := c.CollectionItems("ABCD2345", nil).Format(ctx, "bibtex")
+```
+
+`Collect` gathers all items into a slice and `Total` returns the match count without downloading the items. Nil `*Params` is fine everywhere.
+
+Other reads: `Item`, `Children`, `Collections`, `CollectionsSub`, `AllCollections` (a sorted tree), `Tags`, `Searches`, `Groups`, `KeyInfo`, `Deleted`, `FullText`, `ItemVersions`, `File`, `Dump`, and the schema calls `ItemTypes`, `ItemFields` and `ItemTemplate`.
+
+### Write
+
+```go
+tpl, err := c.ItemTemplate(ctx, "book", "")
+tpl.Title = "Ocean Currents"
+tpl.SetField("publisher", "MIT Press")
+res, err := c.CreateItems(ctx, []gotero.ItemData{tpl})
+if err := res.Err(); err != nil { // per-object failures
+	return err
+}
+
+// Read, change, write back. Fields gotero has no struct field for are kept.
+item, err := c.Item(ctx, "ABCD2345", nil)
+item.Data.Title = "Corrected title"
+version, err := c.UpdateItem(ctx, item) // sends If-Unmodified-Since-Version
+```
+
+Writes are split at 50 objects per request, and the indexes in `WriteResult` refer to your original slice. Creates carry a `Zotero-Write-Token`, so a retried request cannot create duplicates. A stale version returns an error that matches `gotero.ErrPreconditionFailed`. Pass `gotero.IfVersion(n)` to make a bulk write conditional on the library version.
+
+### Upload files
+
+```go
+res, err := c.UploadAttachments(ctx, []string{"paper.pdf", "notes.pdf"}, "PARENTKEY")
+for _, f := range res.Failure {
+	log.Println(f.Path, f.Err)
+}
+```
+
+Each file is reported in `Success`, `Unchanged` (Zotero already had it) or `Failure`.
+
+### Export a collection
+
+```go
+rep, err := c.ExportCollection(ctx, "Thesis", "./pdfs", gotero.ExportOptions{Concurrency: 8})
+fmt.Println(rep.Downloaded, rep.Skipped, rep.Failed)
+```
+
+The tree below the top-level collection `Thesis` becomes folders. Only attachments with a stored PDF are downloaded. Linked files have nothing on Zotero's servers and count as skipped. A name that is taken gets a suffix (`a (2).pdf`), a file with a matching checksum is skipped, and a failed download leaves no partial file.
+
+### Errors
+
+```go
+if errors.Is(err, gotero.ErrNotFound) { ... }
+
+var apiErr *gotero.APIError
+if errors.As(err, &apiErr) {
+	log.Println(apiErr.StatusCode, apiErr.URL, apiErr.Body)
+}
+```
+
+Sentinels: `ErrBadRequest`, `ErrForbidden`, `ErrNotFound`, `ErrConflict`, `ErrPreconditionFailed`, `ErrRequestTooLarge`, `ErrPreconditionRequired`, `ErrTooManyRequests`, `ErrServiceUnavailable`. Local mode returns `ErrReadOnly` from every write.
+
+### Rate limits and keys
+
+The client waits out `Backoff` headers before sending any further request, retries 429 and 503 responses after `Retry-After` up to `WithMaxRetries` times (default 3), and shares that state across goroutines. It sends the API key only to the API host, never to the storage host a file download redirects to.
+
+## Command line
+
+```sh
+export ZOTERO_API_KEY=...
+export ZOTERO_GROUP_ID=123456      # or ZOTERO_USER_ID
+
+gotero collections
+gotero items -q ocean -tag to-read -type book -limit 50
+gotero items -all -format bibtex > library.bib
+gotero tags
+gotero export -output-dir ./pdfs -concurrency 8 "Thesis"
+gotero upload -parent ABCD2345 paper.pdf notes.pdf
+```
+
+Global flags, which go before the command or after it: `-user ID`, `-group ID`, `-api-key KEY`, `-local` and `-debug`. A flag overrides the matching environment variable. The key never appears in logs or help output.
+
+## Releasing
+
+Push a tag named `v3.x.y` on `master`. The release workflow builds the CLI binaries, creates the GitHub release, and asks proxy.golang.org to index the version.
+
+## License
+
+MIT
