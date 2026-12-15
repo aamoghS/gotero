@@ -5,7 +5,7 @@ A Go client for the [Zotero Web API v3](https://www.zotero.org/support/dev/web_a
 - Reads items, collections, tags, searches, groups, full text and the item schema.
 - Writes items, collections, searches, tags and attachments in chunks of 50, and library settings in one request, all with version checks.
 - Conditional reads that return `ErrNotModified` when nothing changed.
-- User and group libraries, and the read-only local API of Zotero desktop.
+- User and group libraries, and the local API of Zotero desktop (writes need Zotero 10 or later).
 - Pagination, `Backoff` and `Retry-After` handling, and typed errors.
 - Standard library only.
 
@@ -30,6 +30,19 @@ c, err := gotero.New(gotero.Library{Type: gotero.GroupLibrary, ID: "123456"}, ap
 ```
 
 Use `gotero.UserLibrary` for a personal library, and pass `gotero.WithLocal()` to read from Zotero desktop on `127.0.0.1:23119`. In local mode `File` and `Dump` open the file Zotero desktop points to on disk. Other options are `WithHTTPClient`, `WithBaseURL`, `WithMaxRetries`, `WithUserAgent`, `WithLogger` and `WithConcurrency`.
+
+### Write through Zotero desktop
+
+Zotero 10 and later accept writes on the local API. Turn on "Allow other applications on this computer to communicate with Zotero" under Settings, Advanced, then ask Zotero for a key once:
+
+```go
+local, err := gotero.New(gotero.Library{Type: gotero.UserLibrary}, "", gotero.WithLocal())
+k, err := local.AuthorizeLocal(ctx, "my app") // Zotero shows Allow / Always Allow / Deny
+c, err := gotero.New(gotero.Library{Type: gotero.UserLibrary}, "", gotero.WithLocalKey(k.Key))
+res, err := c.CreateItems(ctx, items)
+```
+
+A key from Allow is single-use: the first successful write consumes it. Choose Always Allow (`k.Remember` is true) for anything that writes more than once, such as `UploadAttachments`. The client reads Zotero's `Zotero-Server-ID` once and sends it with every write. It sends the local key on writes only, and never sends the `apiKey` given to `New` in local mode, so a zotero.org key cannot reach whatever listens on the local port. `WithLocal()` alone stays read-only. A rejected key is `gotero.ErrUnauthorized`; ask again with `AuthorizeLocal`. Local object versions are Zotero's own and unrelated to zotero.org versions. Zotero answers `AuthorizeLocal` only once the user clicks, and the default transport gives up after a minute without a response.
 
 ### Read
 
@@ -57,7 +70,7 @@ Other reads: `Item`, `Children`, `Collections`, `CollectionsSub`, `AllCollection
 
 ### Conditional reads
 
-Set `Params.IfModifiedSinceVersion` to the version you last saw. It is sent as the `If-Modified-Since-Version` header, and a `304 Not Modified` comes back as `gotero.ErrNotModified`. A 304 is not retried. `All`, `Collect` and `FormatAll` send the header on the first page only. For `Item` the value is the item's version; for lists it is the library version. `Settings` and `Setting` take `gotero.IfModifiedSince(version)` instead, because they have no `Params`. `Collection` takes neither, so it has no conditional form.
+Set `Params.IfModifiedSinceVersion` to the version you last saw. It is sent as the `If-Modified-Since-Version` header, and a `304 Not Modified` comes back as `gotero.ErrNotModified`. A 304 is not retried. `All`, `Collect` and `FormatAll` send the header on the first page only. For `Item` the value is the item's version; for lists it is the library version. `Settings` and `Setting` take `gotero.IfModifiedSince(version)` instead, because they have no `Params`. For one collection, call `CollectionIfModified(ctx, key, version)` with the collection's version.
 
 ```go
 page, err := c.Items(&gotero.Params{IfModifiedSinceVersion: lastSeen}).Page(ctx)
@@ -106,6 +119,8 @@ version, err := c.SetSettings(ctx, map[string]gotero.Setting{"tagColors": {Value
 version, err = c.DeleteSetting(ctx, "tagColors")
 ```
 
+`c.Settings(ctx, gotero.Since(libVersion))` returns only the settings changed after that library version.
+
 `SetSettings` and `DeleteSetting` need the library version. Without `IfVersion` they fetch the current one first. A `Setting` you read keeps its `Version` and sends it back; one built by hand sends none. Setting keys are letters, digits and underscores, and a `Value` of JSON `null` counts as missing; both are refused before a request is sent. Settings work in user and group libraries.
 
 ### Upload files
@@ -143,7 +158,7 @@ if errors.As(err, &apiErr) {
 }
 ```
 
-Sentinels: `ErrNotModified`, `ErrBadRequest`, `ErrForbidden`, `ErrNotFound`, `ErrConflict`, `ErrPreconditionFailed`, `ErrRequestTooLarge`, `ErrPreconditionRequired`, `ErrTooManyRequests`, `ErrServiceUnavailable`. Local mode returns `ErrReadOnly` from every write.
+Sentinels: `ErrNotModified`, `ErrBadRequest`, `ErrUnauthorized`, `ErrForbidden`, `ErrNotFound`, `ErrConflict`, `ErrPreconditionFailed`, `ErrRequestTooLarge`, `ErrPreconditionRequired`, `ErrTooManyRequests`, `ErrServiceUnavailable`. Local mode without `WithLocalKey` returns `ErrReadOnly` from every write.
 
 ### Rate limits and keys
 
@@ -161,9 +176,13 @@ gotero items -all -format bibtex > library.bib
 gotero tags
 gotero export -output-dir ./pdfs -concurrency 8 "Thesis"
 gotero upload -parent ABCD2345 paper.pdf notes.pdf
+
+# Zotero desktop 10+: get a local key, then write through it
+export ZOTERO_LOCAL_KEY=$(gotero authorize -app gotero)
+gotero -local upload paper.pdf
 ```
 
-Global flags, which go before the command or after it: `-user ID`, `-group ID`, `-api-key KEY`, `-local` and `-debug`. A flag overrides the matching environment variable. The key never appears in logs or help output. A key given with `-api-key` lands in your shell history, so prefer `ZOTERO_API_KEY`.
+Global flags, which go before the command or after it: `-user ID`, `-group ID`, `-api-key KEY`, `-local`, `-local-key KEY` and `-debug`. A flag overrides the matching environment variable. The key never appears in logs or help output. A key given with `-api-key` lands in your shell history, so prefer `ZOTERO_API_KEY`.
 
 ## Releasing
 

@@ -35,6 +35,7 @@ var commands = map[string]command{
 	"items":       {"items [-q TEXT] [-tag TAG] [-type TYPE] [-limit N] [-all] [-format json|bibtex|ris]", "list or export items", itemsCmd},
 	"tags":        {"tags", "list tags with their item counts", tagsCmd},
 	"upload":      {"upload [-parent KEY] [-concurrency N] <file>...", "upload files as stored attachments", uploadCmd},
+	"authorize":   {"authorize [-app NAME]", "ask Zotero desktop (10+) for a local API key that allows writes", authorizeCmd},
 }
 
 func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
@@ -73,7 +74,10 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 	fmt.Fprintln(stderr, "gotero:", visible(err.Error()))
-	if errors.Is(err, gotero.ErrForbidden) && g.apiKey == "" {
+	if errors.Is(err, gotero.ErrReadOnly) {
+		fmt.Fprintln(stderr, "gotero: run 'gotero authorize' with Zotero 10+ open, then pass the key as -local-key or ZOTERO_LOCAL_KEY")
+	}
+	if errors.Is(err, gotero.ErrForbidden) && !g.local && g.apiKey == "" {
 		fmt.Fprintln(stderr, "gotero: no API key was given; set -api-key or ZOTERO_API_KEY")
 	}
 	return 1
@@ -99,12 +103,12 @@ var (
 	errParsed = errors.New("flags not parsed")
 )
 
-// globals are the flags every command shares. The API key has no default in
-// the flag set, so help output never prints it.
+// globals are the flags every command shares. The API keys have no default
+// in the flag set, so help output never prints them.
 type globals struct {
 	user, group       string
 	userSet, groupSet bool
-	apiKey            string
+	apiKey, localKey  string
 	local, debug      bool
 	stderr            io.Writer
 }
@@ -112,7 +116,7 @@ type globals struct {
 func newGlobals(stderr io.Writer) *globals {
 	return &globals{
 		user: os.Getenv("ZOTERO_USER_ID"), group: os.Getenv("ZOTERO_GROUP_ID"),
-		apiKey: os.Getenv("ZOTERO_API_KEY"), stderr: stderr,
+		apiKey: os.Getenv("ZOTERO_API_KEY"), localKey: os.Getenv("ZOTERO_LOCAL_KEY"), stderr: stderr,
 	}
 }
 
@@ -124,7 +128,8 @@ func (g *globals) flagSet(name string) *flag.FlagSet {
 	fs.StringVar(&g.user, "user", g.user, "user library ID (env ZOTERO_USER_ID)")
 	fs.StringVar(&g.group, "group", g.group, "group library ID (env ZOTERO_GROUP_ID)")
 	fs.Func("api-key", "API key (env ZOTERO_API_KEY)", func(s string) error { g.apiKey = s; return nil })
-	fs.BoolVar(&g.local, "local", g.local, "use the Zotero desktop local API (read-only)")
+	fs.BoolVar(&g.local, "local", g.local, "use the Zotero desktop local API (read-only without -local-key)")
+	fs.Func("local-key", "local API key from the authorize command; enables writes with -local (env ZOTERO_LOCAL_KEY)", func(s string) error { g.localKey = s; return nil })
 	fs.BoolVar(&g.debug, "debug", g.debug, "log requests")
 	return fs
 }
@@ -187,7 +192,10 @@ func (g *globals) client(extra ...gotero.Option) (*gotero.Client, error) {
 		level = slog.LevelDebug
 	}
 	opts := []gotero.Option{gotero.WithLogger(slog.New(slog.NewTextHandler(g.stderr, &slog.HandlerOptions{Level: level})))}
-	if g.local {
+	switch {
+	case g.local && g.localKey != "":
+		opts = append(opts, gotero.WithLocalKey(g.localKey))
+	case g.local:
 		opts = append(opts, gotero.WithLocal())
 	}
 	return gotero.New(lib, g.apiKey, append(opts, extra...)...)
