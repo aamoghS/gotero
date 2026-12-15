@@ -206,3 +206,36 @@ func TestFlagDecodesZoteroBooleans(t *testing.T) {
 		t.Fatalf("deleted not written as 1: %s", out)
 	}
 }
+
+func TestClearedSliceAndMapFieldsAreSentEmptyNotNull(t *testing.T) {
+	var d ItemData
+	src := `{"key":"K","version":3,"itemType":"book","title":"x","tags":[{"tag":"a"}],"collections":["C"],"creators":[{"creatorType":"author","name":"P"}],"relations":{"dc:relation":"u"}}`
+	if err := json.Unmarshal([]byte(src), &d); err != nil {
+		t.Fatal(err)
+	}
+	d.Tags, d.Collections, d.Creators, d.Relations = nil, nil, nil, nil
+
+	out, err := json.Marshal(d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := decodeAny(t, out)
+	for _, k := range []string{"tags", "collections", "creators"} {
+		if v, ok := m[k].([]any); !ok || len(v) != 0 {
+			t.Errorf("%s = %#v, want [] in %s", k, m[k], out)
+		}
+	}
+	if v, ok := m["relations"].(map[string]any); !ok || len(v) != 0 {
+		t.Errorf("relations = %#v, want {} in %s", m["relations"], out)
+	}
+
+	var col CollectionData
+	if err := json.Unmarshal([]byte(`{"key":"C","version":1,"name":"n","parentCollection":false,"relations":{"a":"b"}}`), &col); err != nil {
+		t.Fatal(err)
+	}
+	col.Relations = nil
+	out, _ = json.Marshal(col)
+	if v, ok := decodeAny(t, out)["relations"].(map[string]any); !ok || len(v) != 0 {
+		t.Errorf("collection relations = %#v, want {} in %s", decodeAny(t, out)["relations"], out)
+	}
+}

@@ -322,7 +322,9 @@ func decodeObject[P any](b []byte, typed *P, known map[string]struct{}) (extra m
 }
 
 // encodeObject writes typed and extra as one JSON object. Typed fields holding
-// their zero value are dropped unless seen says the source object had them.
+// their zero value are dropped unless seen says the source object had them. A
+// slice or map the source had and the caller set to nil is written as [] or {}
+// rather than null, which is how such a field is emptied.
 func encodeObject[P any](typed P, extra map[string]json.RawMessage, seen map[string]struct{}) ([]byte, error) {
 	b, err := json.Marshal(typed)
 	if err != nil {
@@ -332,8 +334,13 @@ func encodeObject[P any](typed P, extra map[string]json.RawMessage, seen map[str
 	if err := json.Unmarshal(b, &obj); err != nil {
 		return nil, err
 	}
+	empties := emptyValues(reflect.TypeFor[P]())
 	for k, v := range obj {
-		if _, kept := seen[k]; !kept && isZeroJSON(v) {
+		_, kept := seen[k]
+		switch empty, isCollection := empties[k]; {
+		case kept && isCollection && string(v) == "null":
+			obj[k] = empty
+		case !kept && isZeroJSON(v):
 			delete(obj, k)
 		}
 	}
@@ -343,6 +350,25 @@ func encodeObject[P any](typed P, extra map[string]json.RawMessage, seen map[str
 		}
 	}
 	return json.Marshal(obj)
+}
+
+// emptyValues maps the JSON key of each slice or map field of struct type t to
+// the empty JSON value of that kind.
+func emptyValues(t reflect.Type) map[string]json.RawMessage {
+	out := map[string]json.RawMessage{}
+	for f := range t.Fields() {
+		name, _, _ := strings.Cut(f.Tag.Get("json"), ",")
+		if !f.IsExported() || name == "" || name == "-" {
+			continue
+		}
+		switch f.Type.Kind() {
+		case reflect.Slice:
+			out[name] = json.RawMessage("[]")
+		case reflect.Map:
+			out[name] = json.RawMessage("{}")
+		}
+	}
+	return out
 }
 
 func isZeroJSON(v json.RawMessage) bool {
