@@ -1,0 +1,75 @@
+package gotero
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"sync"
+	"testing"
+	"time"
+)
+
+const testKey = "test-secret-key-0123456789"
+
+type fakeClock struct {
+	mu    sync.Mutex
+	now   time.Time
+	slept []time.Duration
+}
+
+func newFakeClock() *fakeClock {
+	return &fakeClock{now: time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)}
+}
+
+func (f *fakeClock) Now() time.Time {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.now
+}
+
+func (f *fakeClock) Sleep(_ context.Context, d time.Duration) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.slept = append(f.slept, d)
+	f.now = f.now.Add(d)
+	return nil
+}
+
+func (f *fakeClock) Slept() []time.Duration {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]time.Duration(nil), f.slept...)
+}
+
+// testEnv is a client wired to an httptest server and a fake clock.
+type testEnv struct {
+	*Client
+	srv   *httptest.Server
+	clock *fakeClock
+	logs  *bytes.Buffer
+}
+
+func newEnv(t *testing.T, h http.Handler, opts ...Option) *testEnv {
+	t.Helper()
+	srv := httptest.NewServer(h)
+	t.Cleanup(srv.Close)
+	logs := &bytes.Buffer{}
+	logger := slog.New(slog.NewTextHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	all := append([]Option{WithBaseURL(srv.URL), WithLogger(logger)}, opts...)
+	c, err := New(Library{Type: GroupLibrary, ID: "1"}, testKey, all...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	clock := newFakeClock()
+	c.now, c.sleep = clock.Now, clock.Sleep
+	return &testEnv{Client: c, srv: srv, clock: clock, logs: logs}
+}
+
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(v)
+}
