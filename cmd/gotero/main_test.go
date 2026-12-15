@@ -88,7 +88,7 @@ func TestMissingLibraryIsReportedBeforeAnyRequest(t *testing.T) {
 // localZotero serves a tiny library on the desktop local API port.
 func localZotero(t *testing.T) *http.ServeMux {
 	t.Helper()
-	ln, err := net.Listen("tcp", "localhost:23119")
+	ln, err := net.Listen("tcp", "127.0.0.1:23119")
 	if err != nil {
 		t.Skipf("local API port is busy: %v", err)
 	}

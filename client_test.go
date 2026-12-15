@@ -264,3 +264,13 @@ func TestLocalModeUsesUserZeroWithoutKey(t *testing.T) {
 		t.Fatal("local mode must not send an API key")
 	}
 }
+
+func TestLocalModeTargetsTheIPv4LoopbackLiteral(t *testing.T) {
+	c, err := New(Library{Type: UserLibrary, ID: "1"}, "", WithLocal())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.base != "http://127.0.0.1:23119/api" {
+		t.Fatalf("local base URL %q; localhost can resolve to ::1 first, where another process may listen", c.base)
+	}
+}

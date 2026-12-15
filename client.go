@@ -40,7 +40,7 @@ func (l Library) prefix() string {
 
 const (
 	defaultBaseURL     = "https://api.zotero.org"
-	localBaseURL       = "http://localhost:23119/api"
+	localBaseURL       = "http://127.0.0.1:23119/api"
 	apiVersion         = "3"
 	defaultUserAgent   = "gotero/3"
 	defaultMaxRetries  = 3

@@ -28,7 +28,7 @@ Build a client for one library. `apiKey` can be empty for public libraries.
 c, err := gotero.New(gotero.Library{Type: gotero.GroupLibrary, ID: "123456"}, apiKey)
 ```
 
-Use `gotero.UserLibrary` for a personal library, and pass `gotero.WithLocal()` to read from Zotero desktop on `localhost:23119`. Other options are `WithHTTPClient`, `WithBaseURL`, `WithMaxRetries`, `WithUserAgent`, `WithLogger` and `WithConcurrency`.
+Use `gotero.UserLibrary` for a personal library, and pass `gotero.WithLocal()` to read from Zotero desktop on `127.0.0.1:23119`. Other options are `WithHTTPClient`, `WithBaseURL`, `WithMaxRetries`, `WithUserAgent`, `WithLogger` and `WithConcurrency`.
 
 ### Read
 
