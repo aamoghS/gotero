@@ -289,6 +289,8 @@ func (c *Client) UpdateItems(ctx context.Context, items []Item, opts ...WriteOpt
 // current version; for this single-object write IfVersion names the item's
 // version, not the library's. It returns the version from the response. An
 // item with no ItemType is refused, since sending it would wipe the item.
+// Collections is only forced for a top-level item, because the server gives
+// child notes, attachments and annotations none.
 func (c *Client) ReplaceItem(ctx context.Context, item Item, opts ...WriteOption) (int, error) {
 	if err := c.checkWritable(); err != nil {
 		return 0, err
@@ -306,7 +308,10 @@ func (c *Client) ReplaceItem(ctx context.Context, item Item, opts ...WriteOption
 	if v := writeVersion(opts); v > 0 {
 		d.Version = v
 	}
-	d.seen = withSeen(d.seen, "tags", "collections", "relations")
+	d.seen = withSeen(d.seen, "tags", "relations")
+	if d.ParentItem == "" {
+		d.seen = withSeen(d.seen, "collections")
+	}
 	return c.sendObject(ctx, http.MethodPut, c.path("items", d.Key), d, d.Version, "item "+d.Key)
 }
 

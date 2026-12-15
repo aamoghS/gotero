@@ -322,6 +322,42 @@ func TestReplaceItemNeedsKeyAndVersionAndMaps412(t *testing.T) {
 	}
 }
 
+func TestReplaceItemSendsCollectionsOnlyForTopLevelOrServerSentItems(t *testing.T) {
+	rec := &recorder{}
+	env := newEnv(t, rec.wrap(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusNoContent) }))
+	ctx := t.Context()
+
+	child := ItemData{ItemType: "note", Note: "n", ParentItem: "PARENT01"}
+	if _, err := env.ReplaceItem(ctx, Item{Key: "NOTE0001", Version: 3, Data: child}); err != nil {
+		t.Fatal(err)
+	}
+	var sentChild map[string]any
+	if err := json.Unmarshal(rec.all()[0].Body, &sentChild); err != nil {
+		t.Fatal(err)
+	}
+	if _, has := sentChild["collections"]; has {
+		t.Errorf("a child item must not get collections: %s", rec.all()[0].Body)
+	}
+	if got, ok := sentChild["tags"].([]any); !ok || len(got) != 0 {
+		t.Errorf("tags = %v, want an explicit empty array", sentChild["tags"])
+	}
+
+	var fromServer ItemData
+	if err := json.Unmarshal([]byte(`{"key":"NOTE0002","version":3,"itemType":"note","parentItem":"PARENT01","collections":[]}`), &fromServer); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := env.ReplaceItem(ctx, Item{Key: "NOTE0002", Version: 3, Data: fromServer}); err != nil {
+		t.Fatal(err)
+	}
+	var sentServer map[string]any
+	if err := json.Unmarshal(rec.all()[1].Body, &sentServer); err != nil {
+		t.Fatal(err)
+	}
+	if got, ok := sentServer["collections"].([]any); !ok || len(got) != 0 {
+		t.Errorf("a collections the server sent must be kept: %s", rec.all()[1].Body)
+	}
+}
+
 func TestReplaceRefusesDataThatWouldWipeTheObject(t *testing.T) {
 	rec := &recorder{}
 	env := newEnv(t, rec.wrap(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusNoContent) }))
