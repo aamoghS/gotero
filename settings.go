@@ -3,7 +3,7 @@ package gotero
 import (
 	"context"
 	"encoding/json"
-	"errors"
+	"fmt"
 	"net/http"
 	"strconv"
 )
@@ -38,7 +38,23 @@ func readHeader(opts []ReadOption) http.Header {
 	return http.Header{"If-Modified-Since-Version": {strconv.Itoa(cfg.ifModifiedSince)}}
 }
 
-var errNoSettingKey = errors.New("zotero: setting key is empty")
+// checkSettingKey accepts only keys made of letters, digits and underscores,
+// the form of every Zotero setting name. It matters most for DeleteSetting,
+// where the server splits settingKey on commas, so "a,tagColors" would also
+// delete tagColors.
+func checkSettingKey(key string) error {
+	ok := key != ""
+	for _, r := range key {
+		if r != '_' && (r < '0' || r > '9') && (r < 'A' || r > 'Z') && (r < 'a' || r > 'z') {
+			ok = false
+			break
+		}
+	}
+	if !ok {
+		return fmt.Errorf("zotero: invalid setting key %q, want letters, digits and underscores", key)
+	}
+	return nil
+}
 
 // Settings returns every setting of the library, keyed by name, and the
 // library version the response reports.
@@ -56,7 +72,7 @@ func (c *Client) Settings(ctx context.Context, opts ...ReadOption) (map[string]S
 
 // Setting returns one setting by key. A missing setting is ErrNotFound.
 func (c *Client) Setting(ctx context.Context, key string, opts ...ReadOption) (Setting, error) {
-	if err := checkKeys(key); err != nil {
+	if err := checkSettingKey(key); err != nil {
 		return Setting{}, err
 	}
 	var s Setting

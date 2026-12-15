@@ -481,7 +481,8 @@ func (c *Client) patchItems(ctx context.Context, items []Item, opts []WriteOptio
 // SetSettings creates or updates library settings in one request and returns
 // the library version afterwards. A Setting's Version is sent when it is not 0.
 // Unless IfVersion is given the current library version is fetched first,
-// because Zotero's own client always sends one.
+// because Zotero's own client always sends one. Keys must be letters, digits
+// and underscores.
 func (c *Client) SetSettings(ctx context.Context, settings map[string]Setting, opts ...WriteOption) (int, error) {
 	if err := c.checkWritable(); err != nil {
 		return 0, err
@@ -491,8 +492,8 @@ func (c *Client) SetSettings(ctx context.Context, settings map[string]Setting, o
 		return version, nil
 	}
 	for key, s := range settings {
-		if key == "" {
-			return 0, errNoSettingKey
+		if err := checkSettingKey(key); err != nil {
+			return 0, err
 		}
 		if len(s.Value) == 0 {
 			return 0, fmt.Errorf("zotero: setting %q has no value", key)
@@ -512,13 +513,14 @@ func (c *Client) SetSettings(ctx context.Context, settings map[string]Setting, o
 }
 
 // DeleteSetting deletes one setting and returns the library version
-// afterwards. See DeleteItems for how the version is chosen.
+// afterwards. The key must be letters, digits and underscores. See DeleteItems
+// for how the version is chosen.
 func (c *Client) DeleteSetting(ctx context.Context, key string, opts ...WriteOption) (int, error) {
 	if err := c.checkWritable(); err != nil {
 		return 0, err
 	}
-	if key == "" {
-		return 0, errNoSettingKey
+	if err := checkSettingKey(key); err != nil {
+		return 0, err
 	}
 	return c.deleteKeys(ctx, c.path("settings"), "settingKey", ",", []string{key}, writeVersion(opts))
 }

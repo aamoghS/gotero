@@ -265,3 +265,31 @@ func TestDeleteSettingMaps412(t *testing.T) {
 		t.Fatalf("err = %v, want ErrPreconditionFailed", err)
 	}
 }
+
+func TestSettingKeysThatAreNotPlainNamesAreRefusedWithoutARequest(t *testing.T) {
+	rec := &recorder{}
+	env := newEnv(t, rec.wrap(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Last-Modified-Version", "9")
+		writeJSON(w, http.StatusOK, map[string]any{})
+	}))
+	ctx := t.Context()
+	for _, key := range []string{"a,tagColors", "a b", "a/b", "..", ".", "a.b", "a%2Cb", "tag-colors", "é"} {
+		if _, err := env.DeleteSetting(ctx, key, IfVersion(9)); err == nil {
+			t.Errorf("DeleteSetting(%q) succeeded", key)
+		}
+		if _, err := env.SetSettings(ctx, map[string]Setting{key: {Value: json.RawMessage(`1`)}}, IfVersion(9)); err == nil {
+			t.Errorf("SetSettings(%q) succeeded", key)
+		}
+		if _, err := env.Setting(ctx, key); err == nil {
+			t.Errorf("Setting(%q) succeeded", key)
+		}
+	}
+	if n := rec.count(); n != 0 {
+		t.Fatalf("refused keys sent %d requests", n)
+	}
+	for _, key := range []string{"tagColors", "lastPageIndex_u_ABCD2345", "A_9"} {
+		if _, err := env.DeleteSetting(ctx, key, IfVersion(9)); err != nil {
+			t.Errorf("DeleteSetting(%q) = %v", key, err)
+		}
+	}
+}
