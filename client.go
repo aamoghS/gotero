@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"math"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -47,6 +48,7 @@ const (
 	defaultMaxRetries  = 3
 	defaultConcurrency = 4
 	maxDefaultWait     = 30 * time.Second
+	maxServerWait      = time.Hour
 	errorBodyLimit     = 4096
 )
 
@@ -330,8 +332,8 @@ func (c *Client) do(ctx context.Context, r request) (*response, error) {
 		}
 		c.log.Debug("zotero request", "method", r.method, "url", shown, "status", resp.StatusCode, "attempt", attempt+1)
 		if api {
-			if secs, err := strconv.ParseFloat(resp.Header.Get("Backoff"), 64); err == nil && secs > 0 {
-				c.thr.extend(c.now().Add(time.Duration(secs * float64(time.Second))))
+			if d, ok := parseWait(resp.Header.Get("Backoff")); ok && d > 0 {
+				c.thr.extend(c.now().Add(d))
 			}
 		}
 
@@ -367,14 +369,25 @@ func (c *Client) waitBackoff(ctx context.Context) error {
 
 func retryAfter(h http.Header, now time.Time, attempt int) time.Duration {
 	if v := h.Get("Retry-After"); v != "" {
-		if secs, err := strconv.ParseFloat(v, 64); err == nil && secs >= 0 {
-			return time.Duration(secs * float64(time.Second))
+		if d, ok := parseWait(v); ok {
+			return d
 		}
 		if t, err := http.ParseTime(v); err == nil {
-			return max(t.Sub(now), 0)
+			return min(max(t.Sub(now), 0), maxServerWait)
 		}
 	}
 	return min(time.Second<<min(attempt, 10), maxDefaultWait)
+}
+
+// parseWait reads a header that holds a number of seconds. Negative and
+// non-finite values are rejected, and the rest is clamped to maxServerWait so
+// a server cannot stall the client indefinitely.
+func parseWait(v string) (time.Duration, bool) {
+	secs, err := strconv.ParseFloat(strings.TrimSpace(v), 64)
+	if err != nil || math.IsNaN(secs) || math.IsInf(secs, 0) || secs < 0 {
+		return 0, false
+	}
+	return time.Duration(min(secs, maxServerWait.Seconds()) * float64(time.Second)), true
 }
 
 func parseMeta(h http.Header, from *url.URL) meta {

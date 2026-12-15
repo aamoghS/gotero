@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -322,5 +323,71 @@ func TestAPIKeyIsHiddenFromFormattingAndLogging(t *testing.T) {
 	}
 	if got := c.apiKey.reveal(); got != testKey {
 		t.Fatalf("reveal() = %q", got)
+	}
+}
+
+func TestRetryAfterIsClampedAndRejectsNonsense(t *testing.T) {
+	farFuture := newFakeClock().Now().AddDate(10, 0, 0).UTC().Format(http.TimeFormat)
+	tests := []struct {
+		header string
+		want   time.Duration
+	}{
+		{"1e12", time.Hour},
+		{"3153600000", time.Hour},
+		{farFuture, time.Hour},
+		{"Inf", time.Second},
+		{"NaN", time.Second},
+		{"-5", time.Second},
+		{"1e999", time.Second},
+	}
+	for _, tt := range tests {
+		t.Run(tt.header, func(t *testing.T) {
+			var calls atomic.Int32
+			env := newEnv(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if calls.Add(1) == 1 {
+					w.Header().Set("Retry-After", tt.header)
+					w.WriteHeader(http.StatusTooManyRequests)
+					return
+				}
+				writeJSON(w, 200, map[string]int{})
+			}))
+			if _, err := env.getJSON(t.Context(), env.path("items"), nil, nil); err != nil {
+				t.Fatal(err)
+			}
+			if got := env.clock.Slept(); len(got) != 1 || got[0] != tt.want {
+				t.Fatalf("slept %v, want [%v]", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestBackoffHeaderIsClampedAndRejectsNonsense(t *testing.T) {
+	tests := []struct {
+		header string
+		want   []time.Duration
+	}{
+		{"1e12", []time.Duration{time.Hour}},
+		{"7200", []time.Duration{time.Hour}},
+		{"2", []time.Duration{2 * time.Second}},
+		{"Inf", nil},
+		{"NaN", nil},
+		{"-4", nil},
+		{"0", nil},
+	}
+	for _, tt := range tests {
+		t.Run(tt.header, func(t *testing.T) {
+			env := newEnv(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Backoff", tt.header)
+				writeJSON(w, 200, map[string]int{})
+			}))
+			for range 2 {
+				if _, err := env.getJSON(t.Context(), env.path("items"), nil, nil); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if got := env.clock.Slept(); !slices.Equal(got, tt.want) {
+				t.Fatalf("slept %v, want %v", got, tt.want)
+			}
+		})
 	}
 }
