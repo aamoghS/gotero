@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -298,7 +299,7 @@ func (c *Client) do(ctx context.Context, r request) (*response, error) {
 	shown := redactKeyPath(target)
 	u, err := url.Parse(target)
 	if err != nil {
-		return nil, fmt.Errorf("zotero: %w", err)
+		return nil, redactError(fmt.Errorf("zotero: %w", err))
 	}
 	api := u.Host == c.host && u.Scheme == c.scheme
 
@@ -310,7 +311,7 @@ func (c *Client) do(ctx context.Context, r request) (*response, error) {
 		}
 		req, err := http.NewRequestWithContext(ctx, r.method, target, nil)
 		if err != nil {
-			return nil, fmt.Errorf("zotero: %w", err)
+			return nil, redactError(fmt.Errorf("zotero: %w", err))
 		}
 		if r.header != nil {
 			req.Header = r.header.Clone()
@@ -325,7 +326,7 @@ func (c *Client) do(ctx context.Context, r request) (*response, error) {
 
 		resp, err := c.hc.Do(req)
 		if err != nil {
-			return nil, err
+			return nil, redactError(err)
 		}
 		c.log.Debug("zotero request", "method", r.method, "url", shown, "status", resp.StatusCode, "attempt", attempt+1)
 		if api {
@@ -411,7 +412,7 @@ func (c *Client) doJSON(ctx context.Context, r request, out any) (meta, error) {
 	}
 	if out != nil && len(b) > 0 {
 		if err := json.Unmarshal(b, out); err != nil {
-			return meta{}, fmt.Errorf("zotero: decode %s %s: %w", r.method, r.path, err)
+			return meta{}, fmt.Errorf("zotero: decode %s %s: %w", r.method, redactKeyPath(r.path), err)
 		}
 	}
 	return resp.meta, nil
@@ -448,4 +449,14 @@ func redactKeyPath(u string) string {
 		}
 		return "/keys/REDACTED"
 	})
+}
+
+// redactError hides an API key in the URL of a *url.Error, which the standard
+// library fills in for transport and request-building failures.
+func redactError(err error) error {
+	var ue *url.Error
+	if errors.As(err, &ue) {
+		ue.URL = redactKeyPath(ue.URL)
+	}
+	return err
 }

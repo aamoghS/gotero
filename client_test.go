@@ -274,3 +274,28 @@ func TestLocalModeTargetsTheIPv4LoopbackLiteral(t *testing.T) {
 		t.Fatalf("local base URL %q; localhost can resolve to ::1 first, where another process may listen", c.base)
 	}
 }
+
+func TestKeyInfoNeverLeaksAnotherKeyInErrors(t *testing.T) {
+	const other = "OTHER-SECRET-KEY-abcdef"
+
+	dead := newEnv(t, http.NotFoundHandler(), WithMaxRetries(0))
+	dead.srv.Close()
+	_, err := dead.KeyInfo(t.Context(), other)
+	if err == nil {
+		t.Fatal("want a transport error")
+	}
+	if strings.Contains(err.Error(), other) {
+		t.Fatalf("transport error leaks the key: %v", err)
+	}
+
+	garbled := newEnv(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte("<html>not json</html>"))
+	}))
+	_, err = garbled.KeyInfo(t.Context(), other)
+	if err == nil {
+		t.Fatal("want a decode error")
+	}
+	if strings.Contains(err.Error(), other) || strings.Contains(garbled.logs.String(), other) {
+		t.Fatalf("decode error or log leaks the key: %v", err)
+	}
+}
