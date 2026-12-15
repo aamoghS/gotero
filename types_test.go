@@ -63,7 +63,7 @@ func TestItemDataRoundTripKeepsEveryField(t *testing.T) {
 	if got, want := decodeAny(t, out), decodeAny(t, []byte(bookJSON)); !reflect.DeepEqual(got, want) {
 		t.Fatalf("round trip changed the item\n got: %s\nwant: %s", out, bookJSON)
 	}
-	if got := string(d.Extra["customFutureField"]); got != `{"nested": [1, 2, {"deep": null}], "n": 1.50}` {
+	if got := string(d.Fields["customFutureField"]); got != `{"nested": [1, 2, {"deep": null}], "n": 1.50}` {
 		t.Fatalf("unknown field was re-encoded, got %s", got)
 	}
 }
@@ -237,5 +237,75 @@ func TestClearedSliceAndMapFieldsAreSentEmptyNotNull(t *testing.T) {
 	out, _ = json.Marshal(col)
 	if v, ok := decodeAny(t, out)["relations"].(map[string]any); !ok || len(v) != 0 {
 		t.Errorf("collection relations = %#v, want {} in %s", decodeAny(t, out)["relations"], out)
+	}
+}
+
+func TestSetFieldOnACopyLeavesTheTemplateAndOtherCopiesAlone(t *testing.T) {
+	var tpl ItemData
+	if err := json.Unmarshal([]byte(`{"itemType":"book","title":"","publisher":""}`), &tpl); err != nil {
+		t.Fatal(err)
+	}
+	var datas []ItemData
+	for _, p := range []string{"MIT", "OUP", "CUP"} {
+		d := tpl
+		if err := d.SetField("publisher", p); err != nil {
+			t.Fatal(err)
+		}
+		datas = append(datas, d)
+	}
+	for i, want := range []string{"MIT", "OUP", "CUP"} {
+		if got := datas[i].Field("publisher"); got != want {
+			t.Errorf("copy %d has publisher %q, want %q", i, got, want)
+		}
+	}
+	if got := tpl.Field("publisher"); got != "" {
+		t.Errorf("template publisher changed to %q", got)
+	}
+}
+
+func TestCloneSharesNothingWithTheOriginal(t *testing.T) {
+	var d ItemData
+	if err := json.Unmarshal([]byte(bookJSON), &d); err != nil {
+		t.Fatal(err)
+	}
+	before, _ := json.Marshal(d)
+
+	c := d.Clone()
+	c.Creators[0].LastName = "X"
+	c.Tags[0].Tag = "x"
+	c.Collections[0] = "X"
+	c.Relations["dc:replaces"][0] = "x"
+	c.Relations["new"] = Relation{"y"}
+	c.Fields["publisher"][1] = 'X'
+	c.Fields["added"] = json.RawMessage(`"v"`)
+	c.Clear("title")
+
+	if after, _ := json.Marshal(d); string(after) != string(before) {
+		t.Fatalf("changing the clone changed the original\n got: %s\nwant: %s", after, before)
+	}
+}
+
+func TestClearEmptiesTypedAndUntypedFieldsOfAHandBuiltItem(t *testing.T) {
+	d := ItemData{ItemType: "book", Title: "Old", Tags: []Tag{{Tag: "a"}}, Collections: []string{"C"}, ParentItem: "PARENT01"}
+	if err := d.SetField("publisher", "P"); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.SetField("customList", []int{1}); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"title", "tags", "collections", "parentItem", "publisher", "customList", "language", "relations"} {
+		d.Clear(name)
+	}
+
+	out, err := json.Marshal(d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]any{
+		"itemType": "book", "title": "", "tags": []any{}, "collections": []any{}, "parentItem": false,
+		"publisher": "", "customList": []any{}, "language": "", "relations": map[string]any{},
+	}
+	if got := decodeAny(t, out); !reflect.DeepEqual(got, want) {
+		t.Fatalf("got  %s\nwant %v", out, want)
 	}
 }

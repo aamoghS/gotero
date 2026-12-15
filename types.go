@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 )
@@ -22,11 +24,16 @@ type Item struct {
 }
 
 // ItemData holds an item's fields. Fields without a typed counterpart live in
-// Extra, keyed by their JSON name, so that reading an item and writing it
-// back loses nothing. Zotero's own "Extra" field is Extra["extra"].
+// Fields, keyed by their JSON name, so that reading an item and writing it
+// back loses nothing. Zotero's own "Extra" field is Fields["extra"].
 //
 // A typed field that is empty is left out of the JSON unless the server sent
-// it, so clearing a field you read works and new items stay small.
+// it, so clearing a field you read works and new items stay small. Clear
+// empties a field of an item you built yourself.
+//
+// Copying an ItemData shares its maps and slices with the original. SetField
+// and Clear leave the original alone; call Clone before changing anything else
+// in place.
 type ItemData struct {
 	Key          string              `json:"key"`
 	Version      int                 `json:"version"`
@@ -49,15 +56,15 @@ type ItemData struct {
 	DateModified string              `json:"dateModified"`
 	Deleted      Flag                `json:"deleted"`
 
-	Extra map[string]json.RawMessage `json:"-"`
-	seen  map[string]struct{}
+	Fields map[string]json.RawMessage `json:"-"`
+	seen   map[string]struct{}
 }
 
 type plainItemData ItemData
 
 var itemKeys = sync.OnceValue(func() map[string]struct{} { return jsonKeys(reflect.TypeFor[plainItemData]()) })
 
-// UnmarshalJSON decodes the typed fields and keeps every other field in Extra.
+// UnmarshalJSON decodes the typed fields and keeps every other field in Fields.
 func (d *ItemData) UnmarshalJSON(b []byte) error {
 	var p plainItemData
 	extra, seen, err := decodeObject(b, &p, itemKeys())
@@ -65,19 +72,19 @@ func (d *ItemData) UnmarshalJSON(b []byte) error {
 		return err
 	}
 	*d = ItemData(p)
-	d.Extra, d.seen = extra, seen
+	d.Fields, d.seen = extra, seen
 	return nil
 }
 
-// MarshalJSON writes the typed fields and Extra as one flat object.
+// MarshalJSON writes the typed fields and Fields as one flat object.
 func (d ItemData) MarshalJSON() ([]byte, error) {
-	return encodeObject(plainItemData(d), d.Extra, d.seen)
+	return encodeObject(plainItemData(d), d.Fields, d.seen)
 }
 
 // Field returns the string value of an untyped field such as "publisher".
 func (d ItemData) Field(name string) string {
 	var s string
-	if raw, ok := d.Extra[name]; ok {
+	if raw, ok := d.Fields[name]; ok {
 		_ = json.Unmarshal(raw, &s)
 	}
 	return s
@@ -93,11 +100,72 @@ func (d *ItemData) SetField(name string, value any) error {
 	if err != nil {
 		return err
 	}
-	if d.Extra == nil {
-		d.Extra = map[string]json.RawMessage{}
-	}
-	d.Extra[name] = raw
+	d.Fields = withKey(d.Fields, name, raw)
 	return nil
+}
+
+// Clear empties a field so that the next write sends its empty value, "" for
+// most fields, [] for lists such as Tags and {} for maps such as Relations. It
+// works for typed and untyped fields, which makes it the way to clear a field
+// on an item you built yourself. An item read from the server writes back the
+// fields it came with, so assigning an empty value there is enough.
+func (d *ItemData) Clear(name string) {
+	if _, typed := itemKeys()[name]; !typed {
+		d.Fields = withKey(d.Fields, name, emptyLike(d.Fields[name]))
+		return
+	}
+	v := reflect.ValueOf(d).Elem()
+	for i := range v.NumField() {
+		if key, _, _ := strings.Cut(v.Type().Field(i).Tag.Get("json"), ","); key == name {
+			v.Field(i).SetZero()
+		}
+	}
+	d.seen = withKey(d.seen, name, struct{}{})
+}
+
+// Clone returns a copy of d that shares no maps or slices with it.
+func (d ItemData) Clone() ItemData {
+	d.Creators = slices.Clone(d.Creators)
+	d.Tags = slices.Clone(d.Tags)
+	d.Collections = slices.Clone(d.Collections)
+	if d.Relations != nil {
+		rel := make(map[string]Relation, len(d.Relations))
+		for k, v := range d.Relations {
+			rel[k] = slices.Clone(v)
+		}
+		d.Relations = rel
+	}
+	if d.Fields != nil {
+		fields := make(map[string]json.RawMessage, len(d.Fields))
+		for k, v := range d.Fields {
+			fields[k] = slices.Clone(v)
+		}
+		d.Fields = fields
+	}
+	d.seen = maps.Clone(d.seen)
+	return d
+}
+
+// withKey returns a copy of m with k set to v. Copying keeps every ItemData
+// that was copied from the same original independent.
+func withKey[V any](m map[string]V, k string, v V) map[string]V {
+	out := make(map[string]V, len(m)+1)
+	maps.Copy(out, m)
+	out[k] = v
+	return out
+}
+
+// emptyLike returns the empty JSON value of the same kind as raw.
+func emptyLike(raw json.RawMessage) json.RawMessage {
+	if t := bytes.TrimSpace(raw); len(t) > 0 {
+		switch t[0] {
+		case '[':
+			return json.RawMessage("[]")
+		case '{':
+			return json.RawMessage("{}")
+		}
+	}
+	return json.RawMessage(`""`)
 }
 
 // Collection is a Zotero collection as returned by the API.

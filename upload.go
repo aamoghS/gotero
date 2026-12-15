@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"maps"
 	"mime"
 	"net/http"
 	"net/url"
@@ -106,7 +105,6 @@ func (c *Client) UploadAttachments(ctx context.Context, paths []string, parentKe
 	datas := make([]ItemData, len(files))
 	for i, f := range files {
 		d := tpl
-		d.Extra = maps.Clone(tpl.Extra)
 		d.Title, d.Filename = f.name, f.name
 		d.ContentType = cmp.Or(mime.TypeByExtension(strings.ToLower(filepath.Ext(f.name))), "application/octet-stream")
 		d.ParentItem = ParentRef(parentKey)
