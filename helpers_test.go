@@ -4,9 +4,12 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -77,4 +80,47 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(v)
+}
+
+type recordedRequest struct {
+	Method string
+	Path   string
+	Query  url.Values
+	Header http.Header
+	Body   []byte
+}
+
+// recorder wraps a handler and remembers every request it saw.
+type recorder struct {
+	mu   sync.Mutex
+	reqs []recordedRequest
+}
+
+func (rc *recorder) wrap(h http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		rc.mu.Lock()
+		rc.reqs = append(rc.reqs, recordedRequest{r.Method, r.URL.Path, r.URL.Query(), r.Header.Clone(), body})
+		rc.mu.Unlock()
+		r.Body = io.NopCloser(bytes.NewReader(body))
+		h(w, r)
+	}
+}
+
+func (rc *recorder) all() []recordedRequest {
+	rc.mu.Lock()
+	defer rc.mu.Unlock()
+	return slices.Clone(rc.reqs)
+}
+
+func (rc *recorder) count() int { return len(rc.all()) }
+
+// bodyArray decodes a recorded JSON array body into raw elements.
+func bodyArray(t *testing.T, r recordedRequest) []map[string]any {
+	t.Helper()
+	var out []map[string]any
+	if err := json.Unmarshal(r.Body, &out); err != nil {
+		t.Fatalf("request body is not a JSON array of objects: %s", r.Body)
+	}
+	return out
 }

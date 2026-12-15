@@ -1,0 +1,378 @@
+package gotero
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/url"
+	"slices"
+	"strconv"
+	"strings"
+)
+
+// maxWriteObjects is Zotero's limit of objects or keys per write request.
+const maxWriteObjects = 50
+
+// WriteFailure describes one object a multi-object write rejected.
+type WriteFailure struct {
+	Key     string `json:"key"`
+	Code    int    `json:"code"`
+	Message string `json:"message"`
+}
+
+// WriteResult merges the responses of every chunk of a multi-object write.
+// Map keys are indexes into the slice passed to the call.
+type WriteResult struct {
+	Successful          map[string]json.RawMessage
+	Success             map[string]string
+	Unchanged           map[string]string
+	Failed              map[string]WriteFailure
+	LastModifiedVersion int
+}
+
+// Err returns nil when no object failed, and otherwise one error listing
+// every failure.
+func (r WriteResult) Err() error {
+	if len(r.Failed) == 0 {
+		return nil
+	}
+	idx := make([]string, 0, len(r.Failed))
+	for i := range r.Failed {
+		idx = append(idx, i)
+	}
+	slices.SortFunc(idx, func(a, b string) int { return atoiOr(a, 0) - atoiOr(b, 0) })
+	errs := make([]error, 0, len(idx))
+	for _, i := range idx {
+		f := r.Failed[i]
+		errs = append(errs, fmt.Errorf("zotero: object %s (key %q) rejected: %d %s", i, f.Key, f.Code, f.Message))
+	}
+	return errors.Join(errs...)
+}
+
+func newWriteResult() WriteResult {
+	return WriteResult{
+		Successful: map[string]json.RawMessage{},
+		Success:    map[string]string{},
+		Unchanged:  map[string]string{},
+		Failed:     map[string]WriteFailure{},
+	}
+}
+
+type writeResponse struct {
+	Successful map[string]json.RawMessage `json:"successful"`
+	Success    map[string]string          `json:"success"`
+	Unchanged  map[string]string          `json:"unchanged"`
+	Failed     map[string]WriteFailure    `json:"failed"`
+}
+
+func (r *WriteResult) merge(resp writeResponse, offset int) {
+	shift := func(k string) string {
+		if n, err := strconv.Atoi(k); err == nil {
+			return strconv.Itoa(n + offset)
+		}
+		return k
+	}
+	for k, v := range resp.Successful {
+		r.Successful[shift(k)] = v
+	}
+	for k, v := range resp.Success {
+		r.Success[shift(k)] = v
+	}
+	for k, v := range resp.Unchanged {
+		r.Unchanged[shift(k)] = v
+	}
+	for k, v := range resp.Failed {
+		r.Failed[shift(k)] = v
+	}
+}
+
+// WriteOption customises a write call.
+type WriteOption func(*writeConfig)
+
+type writeConfig struct{ version int }
+
+// IfVersion makes a write conditional on the library still being at version
+// v (If-Unmodified-Since-Version). Later chunks of the same call continue
+// from the version each response reports. A changed library fails the call
+// with ErrPreconditionFailed.
+func IfVersion(v int) WriteOption { return func(c *writeConfig) { c.version = v } }
+
+func writeVersion(opts []WriteOption) int {
+	var cfg writeConfig
+	for _, o := range opts {
+		o(&cfg)
+	}
+	return cfg.version
+}
+
+func newWriteToken() string {
+	b := make([]byte, 16)
+	_, _ = rand.Read(b)
+	return hex.EncodeToString(b)
+}
+
+func jsonHeader(version int) http.Header {
+	h := http.Header{"Content-Type": {"application/json"}}
+	if version > 0 {
+		h.Set("If-Unmodified-Since-Version", strconv.Itoa(version))
+	}
+	return h
+}
+
+func marshalAll[T any](xs []T) ([]json.RawMessage, error) {
+	out := make([]json.RawMessage, len(xs))
+	for i, x := range xs {
+		b, err := json.Marshal(x)
+		if err != nil {
+			return nil, fmt.Errorf("zotero: encode object %d: %w", i, err)
+		}
+		out[i] = b
+	}
+	return out, nil
+}
+
+// writeObjects posts objs to path in chunks of 50 and merges the results. A
+// failed request returns what earlier chunks achieved along with the error.
+func (c *Client) writeObjects(ctx context.Context, path string, objs []json.RawMessage, version int, token bool) (WriteResult, error) {
+	res := newWriteResult()
+	if err := c.checkWritable(); err != nil {
+		return res, err
+	}
+	offset := 0
+	for chunk := range slices.Chunk(objs, maxWriteObjects) {
+		body, err := json.Marshal(chunk)
+		if err != nil {
+			return res, err
+		}
+		h := jsonHeader(version)
+		if token {
+			h.Set("Zotero-Write-Token", newWriteToken())
+		}
+		var resp writeResponse
+		m, err := c.doJSON(ctx, request{method: http.MethodPost, path: path, header: h, body: bytesBody(body), length: int64(len(body))}, &resp)
+		if err != nil {
+			return res, err
+		}
+		res.merge(resp, offset)
+		offset += len(chunk)
+		res.LastModifiedVersion = m.LastModifiedVersion
+		if version > 0 && m.LastModifiedVersion > 0 {
+			version = m.LastModifiedVersion
+		}
+	}
+	return res, nil
+}
+
+// patchObject sends one PATCH and returns the library version it produced.
+func (c *Client) patchObject(ctx context.Context, path string, body any, version int, what string) (int, error) {
+	if err := c.checkWritable(); err != nil {
+		return 0, err
+	}
+	if version <= 0 {
+		return 0, fmt.Errorf("%w: %s has no version", ErrPreconditionRequired, what)
+	}
+	b, err := json.Marshal(body)
+	if err != nil {
+		return 0, err
+	}
+	m, err := c.doJSON(ctx, request{method: http.MethodPatch, path: path, header: jsonHeader(version), body: bytesBody(b), length: int64(len(b))}, nil)
+	return m.LastModifiedVersion, err
+}
+
+// deleteKeys deletes keys in chunks of 50, sending the library version Zotero
+// requires for deletes. It fetches that version unless version is given, and
+// returns the library version after the last chunk.
+func (c *Client) deleteKeys(ctx context.Context, path, param, sep string, keys []string, version int) (int, error) {
+	if err := c.checkWritable(); err != nil {
+		return 0, err
+	}
+	if len(keys) == 0 {
+		return version, nil
+	}
+	if version <= 0 {
+		v, err := c.LastModifiedVersion(ctx)
+		if err != nil {
+			return 0, err
+		}
+		version = v
+	}
+	for chunk := range slices.Chunk(keys, maxWriteObjects) {
+		q := url.Values{param: {strings.Join(chunk, sep)}}
+		m, err := c.doJSON(ctx, request{method: http.MethodDelete, path: path, query: q, header: jsonHeader(version)}, nil)
+		if err != nil {
+			return version, err
+		}
+		if m.LastModifiedVersion > 0 {
+			version = m.LastModifiedVersion
+		}
+	}
+	return version, nil
+}
+
+// CreateItems creates items, 50 per request. Each request carries a random
+// Zotero-Write-Token, so a retried request cannot create duplicates.
+func (c *Client) CreateItems(ctx context.Context, items []ItemData, opts ...WriteOption) (WriteResult, error) {
+	objs, err := marshalAll(items)
+	if err != nil {
+		return WriteResult{}, err
+	}
+	return c.writeObjects(ctx, c.path("items"), objs, writeVersion(opts), true)
+}
+
+func itemWithIdentity(it Item) ItemData {
+	d := it.Data
+	if d.Key == "" {
+		d.Key = it.Key
+	}
+	if d.Version == 0 {
+		d.Version = it.Version
+	}
+	return d
+}
+
+// UpdateItem patches one item and returns the new library version. The item's
+// Version is sent as If-Unmodified-Since-Version.
+func (c *Client) UpdateItem(ctx context.Context, item Item) (int, error) {
+	d := itemWithIdentity(item)
+	return c.patchObject(ctx, c.path("items", d.Key), d, d.Version, "item "+d.Key)
+}
+
+// UpdateItems patches many items, 50 per request. Each item's own Version
+// guards against overwriting a newer edit.
+func (c *Client) UpdateItems(ctx context.Context, items []Item, opts ...WriteOption) (WriteResult, error) {
+	datas := make([]ItemData, len(items))
+	for i, it := range items {
+		datas[i] = itemWithIdentity(it)
+	}
+	objs, err := marshalAll(datas)
+	if err != nil {
+		return WriteResult{}, err
+	}
+	return c.writeObjects(ctx, c.path("items"), objs, writeVersion(opts), false)
+}
+
+// DeleteItems deletes items by key, 50 per request, and returns the library
+// version afterwards. Unless IfVersion is given the current library version
+// is fetched first, because Zotero requires one for deletes.
+func (c *Client) DeleteItems(ctx context.Context, keys []string, opts ...WriteOption) (int, error) {
+	return c.deleteKeys(ctx, c.path("items"), "itemKey", ",", keys, writeVersion(opts))
+}
+
+// CreateCollections creates collections, 50 per request, with write tokens.
+func (c *Client) CreateCollections(ctx context.Context, cols []CollectionData, opts ...WriteOption) (WriteResult, error) {
+	objs, err := marshalAll(cols)
+	if err != nil {
+		return WriteResult{}, err
+	}
+	return c.writeObjects(ctx, c.path("collections"), objs, writeVersion(opts), true)
+}
+
+// UpdateCollection patches one collection and returns the new library version.
+func (c *Client) UpdateCollection(ctx context.Context, col Collection) (int, error) {
+	d := col.Data
+	if d.Key == "" {
+		d.Key = col.Key
+	}
+	if d.Version == 0 {
+		d.Version = col.Version
+	}
+	return c.patchObject(ctx, c.path("collections", d.Key), d, d.Version, "collection "+d.Key)
+}
+
+// DeleteCollections deletes collections by key. See DeleteItems.
+func (c *Client) DeleteCollections(ctx context.Context, keys []string, opts ...WriteOption) (int, error) {
+	return c.deleteKeys(ctx, c.path("collections"), "collectionKey", ",", keys, writeVersion(opts))
+}
+
+// CreateSearches creates saved searches, 50 per request, with write tokens.
+func (c *Client) CreateSearches(ctx context.Context, searches []SearchData, opts ...WriteOption) (WriteResult, error) {
+	objs, err := marshalAll(searches)
+	if err != nil {
+		return WriteResult{}, err
+	}
+	return c.writeObjects(ctx, c.path("searches"), objs, writeVersion(opts), true)
+}
+
+// DeleteSearches deletes saved searches by key. See DeleteItems.
+func (c *Client) DeleteSearches(ctx context.Context, keys []string, opts ...WriteOption) (int, error) {
+	return c.deleteKeys(ctx, c.path("searches"), "searchKey", ",", keys, writeVersion(opts))
+}
+
+// DeleteTags removes tags from every item in the library, 50 per request. See
+// DeleteItems.
+func (c *Client) DeleteTags(ctx context.Context, tags []string, opts ...WriteOption) (int, error) {
+	return c.deleteKeys(ctx, c.path("tags"), "tag", " || ", tags, writeVersion(opts))
+}
+
+// AddToCollection adds items to a collection. Items already in it are left
+// alone. The items must carry the Collections and Version they were read with.
+func (c *Client) AddToCollection(ctx context.Context, collectionKey string, items []Item, opts ...WriteOption) (WriteResult, error) {
+	return c.patchItems(ctx, items, opts, func(it Item) (map[string]any, bool) {
+		if slices.Contains(it.Data.Collections, collectionKey) {
+			return nil, false
+		}
+		return map[string]any{"collections": append(slices.Clone(it.Data.Collections), collectionKey)}, true
+	})
+}
+
+// RemoveFromCollection removes items from a collection. Items not in it are
+// left alone.
+func (c *Client) RemoveFromCollection(ctx context.Context, collectionKey string, items []Item, opts ...WriteOption) (WriteResult, error) {
+	return c.patchItems(ctx, items, opts, func(it Item) (map[string]any, bool) {
+		if !slices.Contains(it.Data.Collections, collectionKey) {
+			return nil, false
+		}
+		kept := slices.DeleteFunc(slices.Clone(it.Data.Collections), func(k string) bool { return k == collectionKey })
+		return map[string]any{"collections": kept}, true
+	})
+}
+
+// AddTags adds tags to every item, skipping tags an item already has.
+func (c *Client) AddTags(ctx context.Context, items []Item, tags ...string) (WriteResult, error) {
+	return c.patchItems(ctx, items, nil, func(it Item) (map[string]any, bool) {
+		merged := slices.Clone(it.Data.Tags)
+		for _, name := range tags {
+			if !slices.ContainsFunc(merged, func(t Tag) bool { return t.Tag == name }) {
+				merged = append(merged, Tag{Tag: name})
+			}
+		}
+		return map[string]any{"tags": merged}, len(merged) != len(it.Data.Tags)
+	})
+}
+
+// patchItems sends a partial update, key and version plus one changed
+// property, for each item that edit reports a change for.
+func (c *Client) patchItems(ctx context.Context, items []Item, opts []WriteOption, edit func(Item) (map[string]any, bool)) (WriteResult, error) {
+	var changed []map[string]any
+	for _, it := range items {
+		fields, ok := edit(it)
+		if !ok {
+			continue
+		}
+		d := itemWithIdentity(it)
+		fields["key"], fields["version"] = d.Key, d.Version
+		changed = append(changed, fields)
+	}
+	objs, err := marshalAll(changed)
+	if err != nil {
+		return WriteResult{}, err
+	}
+	return c.writeObjects(ctx, c.path("items"), objs, writeVersion(opts), false)
+}
+
+// SetFullText stores indexed full text for an attachment item.
+func (c *Client) SetFullText(ctx context.Context, key string, ft FullTextContent) error {
+	if err := c.checkWritable(); err != nil {
+		return err
+	}
+	b, err := json.Marshal(ft)
+	if err != nil {
+		return err
+	}
+	_, err = c.doJSON(ctx, request{method: http.MethodPut, path: c.path("items", key, "fulltext"), header: jsonHeader(0), body: bytesBody(b), length: int64(len(b))}, nil)
+	return err
+}
