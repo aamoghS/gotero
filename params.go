@@ -1,6 +1,7 @@
 package gotero
 
 import (
+	"net/http"
 	"net/url"
 	"strconv"
 	"strings"
@@ -26,6 +27,13 @@ type Params struct {
 	ItemKey        []string
 	CollectionKey  []string
 	SearchKey      []string
+
+	// IfModifiedSinceVersion makes a read conditional. It is sent as the
+	// If-Modified-Since-Version header, not as a query parameter, and the call
+	// returns ErrNotModified when nothing changed since that version. For a list
+	// it is a library version, and only the first request of All, Collect and
+	// FormatAll carries it. For Item it is the item's version. Zero sends nothing.
+	IfModifiedSinceVersion int
 
 	// Extra carries any parameter not modelled above.
 	Extra url.Values
@@ -80,4 +88,12 @@ func (p *Params) values() url.Values {
 		}
 	}
 	return v
+}
+
+// header returns the headers p asks for, or nil when it asks for none.
+func (p *Params) header() http.Header {
+	if p == nil || p.IfModifiedSinceVersion <= 0 {
+		return nil
+	}
+	return http.Header{"If-Modified-Since-Version": {strconv.Itoa(p.IfModifiedSinceVersion)}}
 }

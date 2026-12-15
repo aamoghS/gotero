@@ -140,6 +140,9 @@ func New(lib Library, apiKey string, opts ...Option) (*Client, error) {
 	if lib.ID == "" {
 		return nil, fmt.Errorf("zotero: %s library ID is empty", lib.Type)
 	}
+	if err := checkKeys(lib.ID); err != nil {
+		return nil, fmt.Errorf("zotero: %s library ID is invalid", lib.Type)
+	}
 
 	root := cfg.baseURL
 	switch {
@@ -282,6 +285,19 @@ func (c *Client) path(parts ...string) string {
 		sb.WriteString(url.PathEscape(p))
 	}
 	return sb.String()
+}
+
+// checkKeys rejects a key that cannot name one object in a request path: an
+// empty key, or "." or "..", which URL dot-segment removal turns into the
+// parent resource. Every method that puts a caller-supplied key in a path
+// calls it before sending anything.
+func checkKeys(keys ...string) error {
+	for _, k := range keys {
+		if k == "" || k == "." || k == ".." {
+			return fmt.Errorf("zotero: invalid key %q", k)
+		}
+	}
+	return nil
 }
 
 func (c *Client) checkWritable() error {

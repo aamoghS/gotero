@@ -800,16 +800,23 @@ func TestServerSuppliedKeysCannotEscapeTheOutputDirectory(t *testing.T) {
 				base := t.TempDir()
 				out := filepath.Join(base, "a", "b", "out")
 
+				// A key that is a dot segment is refused before any file request.
+				refused := key == ".."
 				p, err := env.Dump(t.Context(), "ABCD2345", out)
-				if err != nil {
-					t.Fatal(err)
+				if refused != (err != nil) {
+					t.Fatalf("Dump err = %v, refused = %v", err, refused)
 				}
-				if rel, err := filepath.Rel(out, p); err != nil || rel == ".." || filepath.Dir(rel) != "." {
-					t.Fatalf("Dump wrote %q outside %q", p, out)
+				if err == nil {
+					if rel, err := filepath.Rel(out, p); err != nil || rel == ".." || filepath.Dir(rel) != "." {
+						t.Fatalf("Dump wrote %q outside %q", p, out)
+					}
 				}
 				rep, err := env.ExportCollection(t.Context(), "Papers", out, ExportOptions{})
-				if err != nil || rep.Downloaded+rep.Skipped != 1 {
+				if !refused && (err != nil || rep.Downloaded+rep.Skipped != 1) {
 					t.Fatalf("export %+v, %v", rep, err)
+				}
+				if refused && rep.Downloaded+rep.Skipped != 0 {
+					t.Fatalf("export of a refused key downloaded something: %+v, %v", rep, err)
 				}
 				if got := listNames(t, filepath.Join(base, "a", "b")); !slices.Equal(got, []string{"out"}) {
 					t.Fatalf("something was written beside the output directory: %v", got)

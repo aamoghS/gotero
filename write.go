@@ -1,6 +1,7 @@
 package gotero
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -190,8 +191,9 @@ func (c *Client) writeObjects(ctx context.Context, path string, objs []json.RawM
 	return res, nil
 }
 
-// patchObject sends one PATCH and returns the library version it produced.
-func (c *Client) patchObject(ctx context.Context, path string, body any, version int, what string) (int, error) {
+// sendObject sends one PATCH or PUT of a single object and returns the version
+// the response reports.
+func (c *Client) sendObject(ctx context.Context, method, path string, body any, version int, what string) (int, error) {
 	if err := c.checkWritable(); err != nil {
 		return 0, err
 	}
@@ -202,7 +204,7 @@ func (c *Client) patchObject(ctx context.Context, path string, body any, version
 	if err != nil {
 		return 0, err
 	}
-	m, err := c.doJSON(ctx, request{method: http.MethodPatch, path: path, header: jsonHeader(version), body: bytesBody(b), length: int64(len(b))}, nil)
+	m, err := c.doJSON(ctx, request{method: method, path: path, header: jsonHeader(version), body: bytesBody(b), length: int64(len(b))}, nil)
 	return m.LastModifiedVersion, err
 }
 
@@ -261,7 +263,10 @@ func itemWithIdentity(it Item) ItemData {
 // Version is sent as If-Unmodified-Since-Version.
 func (c *Client) UpdateItem(ctx context.Context, item Item) (int, error) {
 	d := itemWithIdentity(item)
-	return c.patchObject(ctx, c.path("items", d.Key), d, d.Version, "item "+d.Key)
+	if err := checkKeys(d.Key); err != nil {
+		return 0, err
+	}
+	return c.sendObject(ctx, http.MethodPatch, c.path("items", d.Key), d, d.Version, "item "+d.Key)
 }
 
 // UpdateItems patches many items, 50 per request. Each item's own Version
@@ -276,6 +281,39 @@ func (c *Client) UpdateItems(ctx context.Context, items []Item, opts ...WriteOpt
 		return WriteResult{}, err
 	}
 	return c.writeObjects(ctx, c.path("items"), objs, writeVersion(opts), false)
+}
+
+// ReplaceItem replaces an item on the server with item.Data (PUT). Unlike
+// UpdateItem, a field the data leaves out is removed from the item there, and
+// empty Tags, Collections and Relations are sent explicitly so they are cleared
+// too. The item's Version, or IfVersion when given, must still be the item's
+// current version; for this single-object write IfVersion names the item's
+// version, not the library's. It returns the version from the response. An
+// item with no ItemType is refused, since sending it would wipe the item.
+// Collections is only forced for a top-level item, because the server gives
+// child notes, attachments and annotations none.
+func (c *Client) ReplaceItem(ctx context.Context, item Item, opts ...WriteOption) (int, error) {
+	if err := c.checkWritable(); err != nil {
+		return 0, err
+	}
+	d := itemWithIdentity(item)
+	if d.Key == "" {
+		return 0, errors.New("zotero: item has no key")
+	}
+	if err := checkKeys(d.Key); err != nil {
+		return 0, err
+	}
+	if d.ItemType == "" {
+		return 0, errors.New("zotero: item has no itemType, a replace would wipe it")
+	}
+	if v := writeVersion(opts); v > 0 {
+		d.Version = v
+	}
+	d.seen = withSeen(d.seen, "tags", "relations")
+	if d.ParentItem == "" {
+		d.seen = withSeen(d.seen, "collections")
+	}
+	return c.sendObject(ctx, http.MethodPut, c.path("items", d.Key), d, d.Version, "item "+d.Key)
 }
 
 // DeleteItems deletes items by key, 50 per request, and returns the library
@@ -294,8 +332,7 @@ func (c *Client) CreateCollections(ctx context.Context, cols []CollectionData, o
 	return c.writeObjects(ctx, c.path("collections"), objs, writeVersion(opts), true)
 }
 
-// UpdateCollection patches one collection and returns the new library version.
-func (c *Client) UpdateCollection(ctx context.Context, col Collection) (int, error) {
+func collectionWithIdentity(col Collection) CollectionData {
 	d := col.Data
 	if d.Key == "" {
 		d.Key = col.Key
@@ -303,7 +340,44 @@ func (c *Client) UpdateCollection(ctx context.Context, col Collection) (int, err
 	if d.Version == 0 {
 		d.Version = col.Version
 	}
-	return c.patchObject(ctx, c.path("collections", d.Key), d, d.Version, "collection "+d.Key)
+	return d
+}
+
+// UpdateCollection patches one collection and returns the new library version.
+func (c *Client) UpdateCollection(ctx context.Context, col Collection) (int, error) {
+	d := collectionWithIdentity(col)
+	if err := checkKeys(d.Key); err != nil {
+		return 0, err
+	}
+	return c.sendObject(ctx, http.MethodPatch, c.path("collections", d.Key), d, d.Version, "collection "+d.Key)
+}
+
+// ReplaceCollection replaces a collection on the server with col.Data (PUT).
+// A top-level collection is sent with parentCollection false and empty
+// Relations as {}, so both are cleared there. The collection's Version, or
+// IfVersion when given, must still be the collection's current version; for
+// this single-object write IfVersion names the collection's version, not the
+// library's. It returns the version from the response. A collection with no
+// Name is refused, since sending it would wipe the collection.
+func (c *Client) ReplaceCollection(ctx context.Context, col Collection, opts ...WriteOption) (int, error) {
+	if err := c.checkWritable(); err != nil {
+		return 0, err
+	}
+	d := collectionWithIdentity(col)
+	if d.Key == "" {
+		return 0, errors.New("zotero: collection has no key")
+	}
+	if err := checkKeys(d.Key); err != nil {
+		return 0, err
+	}
+	if d.Name == "" {
+		return 0, errors.New("zotero: collection has no name, a replace would wipe it")
+	}
+	if v := writeVersion(opts); v > 0 {
+		d.Version = v
+	}
+	d.seen = withSeen(d.seen, "parentCollection", "relations")
+	return c.sendObject(ctx, http.MethodPut, c.path("collections", d.Key), d, d.Version, "collection "+d.Key)
 }
 
 // DeleteCollections deletes collections by key. See DeleteItems.
@@ -318,6 +392,31 @@ func (c *Client) CreateSearches(ctx context.Context, searches []SearchData, opts
 		return WriteResult{}, err
 	}
 	return c.writeObjects(ctx, c.path("searches"), objs, writeVersion(opts), true)
+}
+
+// UpdateSearches updates saved searches, 50 per request. Each search's own
+// Version guards against overwriting a newer edit. Name and Conditions are
+// always sent, so pass a search as you read it. An entry with no key is
+// refused before anything is sent; use CreateSearches for new searches.
+func (c *Client) UpdateSearches(ctx context.Context, searches []Search, opts ...WriteOption) (WriteResult, error) {
+	datas := make([]SearchData, len(searches))
+	for i, s := range searches {
+		datas[i] = s.Data
+		if datas[i].Key == "" {
+			datas[i].Key = s.Key
+		}
+		if datas[i].Version == 0 {
+			datas[i].Version = s.Version
+		}
+		if datas[i].Key == "" {
+			return WriteResult{}, fmt.Errorf("zotero: search %d has no key; use CreateSearches to create searches", i)
+		}
+	}
+	objs, err := marshalAll(datas)
+	if err != nil {
+		return WriteResult{}, err
+	}
+	return c.writeObjects(ctx, c.path("searches"), objs, writeVersion(opts), false)
 }
 
 // DeleteSearches deletes saved searches by key. See DeleteItems.
@@ -395,9 +494,59 @@ func (c *Client) patchItems(ctx context.Context, items []Item, opts []WriteOptio
 	return res.remap(orig), err
 }
 
+// SetSettings creates or updates library settings in one request and returns
+// the library version afterwards. A Setting's Version is sent when it is not 0.
+// Unless IfVersion is given the current library version is fetched first,
+// because Zotero's own client always sends one. Keys must be letters, digits
+// and underscores. A Value that is empty or JSON null is refused.
+func (c *Client) SetSettings(ctx context.Context, settings map[string]Setting, opts ...WriteOption) (int, error) {
+	if err := c.checkWritable(); err != nil {
+		return 0, err
+	}
+	version := writeVersion(opts)
+	if len(settings) == 0 {
+		return version, nil
+	}
+	for key, s := range settings {
+		if err := checkSettingKey(key); err != nil {
+			return 0, err
+		}
+		if v := bytes.TrimSpace(s.Value); len(v) == 0 || string(v) == "null" {
+			return 0, fmt.Errorf("zotero: setting %q has no value", key)
+		}
+	}
+	b, err := json.Marshal(settings)
+	if err != nil {
+		return 0, err
+	}
+	if version <= 0 {
+		if version, err = c.LastModifiedVersion(ctx); err != nil {
+			return 0, err
+		}
+	}
+	m, err := c.doJSON(ctx, request{method: http.MethodPost, path: c.path("settings"), header: jsonHeader(version), body: bytesBody(b), length: int64(len(b))}, nil)
+	return m.LastModifiedVersion, err
+}
+
+// DeleteSetting deletes one setting and returns the library version
+// afterwards. The key must be letters, digits and underscores. See DeleteItems
+// for how the version is chosen.
+func (c *Client) DeleteSetting(ctx context.Context, key string, opts ...WriteOption) (int, error) {
+	if err := c.checkWritable(); err != nil {
+		return 0, err
+	}
+	if err := checkSettingKey(key); err != nil {
+		return 0, err
+	}
+	return c.deleteKeys(ctx, c.path("settings"), "settingKey", ",", []string{key}, writeVersion(opts))
+}
+
 // SetFullText stores indexed full text for an attachment item.
 func (c *Client) SetFullText(ctx context.Context, key string, ft FullTextContent) error {
 	if err := c.checkWritable(); err != nil {
+		return err
+	}
+	if err := checkKeys(key); err != nil {
 		return err
 	}
 	b, err := json.Marshal(ft)

@@ -20,19 +20,25 @@ func (c *Client) CollectionsTop(p *Params) List[Collection] {
 
 // CollectionsSub lists the direct subcollections of a collection.
 func (c *Client) CollectionsSub(key string, p *Params) List[Collection] {
+	if err := checkKeys(key); err != nil {
+		return failedList[Collection](err)
+	}
 	return listAt[Collection](c, p, "collections", key, "collections")
 }
 
 // Collection fetches one collection by key.
 func (c *Client) Collection(ctx context.Context, key string) (Collection, error) {
 	var col Collection
+	if err := checkKeys(key); err != nil {
+		return col, err
+	}
 	_, err := c.getJSON(ctx, c.path("collections", key), nil, &col)
 	return col, err
 }
 
 // CollectionVersions maps collection keys to their versions.
 func (c *Client) CollectionVersions(ctx context.Context, p *Params) (map[string]int, error) {
-	return c.versions(ctx, c.path("collections"), versionQuery(p))
+	return c.versions(ctx, c.path("collections"), versionQuery(p), p.header())
 }
 
 // AllCollections returns the collection tree below root with siblings sorted

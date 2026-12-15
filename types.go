@@ -155,6 +155,17 @@ func withKey[V any](m map[string]V, k string, v V) map[string]V {
 	return out
 }
 
+// withSeen returns a copy of seen that also lists keys, so encodeObject writes
+// those typed fields even when they hold their zero value.
+func withSeen(seen map[string]struct{}, keys ...string) map[string]struct{} {
+	out := make(map[string]struct{}, len(seen)+len(keys))
+	maps.Copy(out, seen)
+	for _, k := range keys {
+		out[k] = struct{}{}
+	}
+	return out
+}
+
 // emptyLike returns the empty JSON value of the same kind as raw.
 func emptyLike(raw json.RawMessage) json.RawMessage {
 	if t := bytes.TrimSpace(raw); len(t) > 0 {

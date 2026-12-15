@@ -25,6 +25,7 @@ type List[T any] struct {
 	c      *Client
 	path   string
 	params url.Values
+	header http.Header
 	err    error
 }
 
@@ -36,7 +37,7 @@ type Page[T any] struct {
 }
 
 func newList[T any](c *Client, path string, p *Params) List[T] {
-	return List[T]{c: c, path: path, params: p.values()}
+	return List[T]{c: c, path: path, params: p.values(), header: p.header()}
 }
 
 func failedList[T any](err error) List[T] { return List[T]{err: err} }
@@ -46,7 +47,7 @@ func (l List[T]) Page(ctx context.Context) (Page[T], error) {
 	if l.err != nil {
 		return Page[T]{}, l.err
 	}
-	raw, err := l.c.fetchRaw(ctx, request{method: http.MethodGet, path: l.path, query: l.params})
+	raw, err := l.c.fetchRaw(ctx, request{method: http.MethodGet, path: l.path, query: l.params, header: l.header})
 	if err != nil {
 		return Page[T]{}, err
 	}
@@ -69,7 +70,7 @@ func (l List[T]) All(ctx context.Context) iter.Seq2[T, error] {
 			yield(zero, l.err)
 			return
 		}
-		for raw, err := range l.c.pages(ctx, l.path, l.paramsWithLimit()) {
+		for raw, err := range l.c.pages(ctx, l.path, l.paramsWithLimit(), l.header) {
 			if err != nil {
 				yield(zero, err)
 				return
@@ -125,7 +126,7 @@ func (l List[T]) Format(ctx context.Context, format string) ([]byte, error) {
 	}
 	q := maps.Clone(l.params)
 	q.Set("format", format)
-	raw, err := l.c.fetchRaw(ctx, request{method: http.MethodGet, path: l.path, query: q})
+	raw, err := l.c.fetchRaw(ctx, request{method: http.MethodGet, path: l.path, query: q, header: l.header})
 	return raw.body, err
 }
 
@@ -139,7 +140,7 @@ func (l List[T]) FormatAll(ctx context.Context, format string) iter.Seq2[[]byte,
 		}
 		q := l.paramsWithLimit()
 		q.Set("format", format)
-		for raw, err := range l.c.pages(ctx, l.path, q) {
+		for raw, err := range l.c.pages(ctx, l.path, q, l.header) {
 			if !yield(raw.body, err) || err != nil {
 				return
 			}
@@ -177,16 +178,16 @@ func (c *Client) fetchRaw(ctx context.Context, r request) (rawPage, error) {
 	return rawPage{meta: resp.meta, body: b}, err
 }
 
-// pages yields the raw pages of a list endpoint in order. After the first page
-// it fetches the rest in parallel when the server reports a total, and
+// pages yields the raw pages of a list endpoint in order. Only the first
+// request carries header. After the first page it fetches the rest in parallel when the server reports a total, and
 // follows rel="next" one page at a time for anything the plan missed, such as
 // pages added while the listing ran. Only the start and limit of a next link
 // are used: every page is requested from the client's own base URL with the
 // caller's own parameters, so the link cannot redirect requests, add
 // parameters, or bypass the key, retries and throttling.
-func (c *Client) pages(ctx context.Context, path string, q url.Values) iter.Seq2[rawPage, error] {
+func (c *Client) pages(ctx context.Context, path string, q url.Values, header http.Header) iter.Seq2[rawPage, error] {
 	return func(yield func(rawPage, error) bool) {
-		last, err := c.fetchRaw(ctx, request{method: http.MethodGet, path: path, query: q})
+		last, err := c.fetchRaw(ctx, request{method: http.MethodGet, path: path, query: q, header: header})
 		if err != nil {
 			yield(rawPage{}, err)
 			return
@@ -362,10 +363,10 @@ func fetchOrdered(ctx context.Context, concurrency, n int, fetch func(ctx contex
 }
 
 // versions collects a format=versions style response, which maps keys to
-// version numbers, across all pages.
-func (c *Client) versions(ctx context.Context, path string, q url.Values) (map[string]int, error) {
+// version numbers, across all pages. Only the first request carries header.
+func (c *Client) versions(ctx context.Context, path string, q url.Values, header http.Header) (map[string]int, error) {
 	out := map[string]int{}
-	for page, err := range c.pages(ctx, path, q) {
+	for page, err := range c.pages(ctx, path, q, header) {
 		if err != nil {
 			return nil, err
 		}
