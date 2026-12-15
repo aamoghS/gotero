@@ -56,7 +56,7 @@ type Client struct {
 	base        string
 	host        string
 	scheme      string
-	apiKey      string
+	apiKey      secret
 	hc          *http.Client
 	local       bool
 	maxRetries  int
@@ -161,14 +161,14 @@ func New(lib Library, apiKey string, opts ...Option) (*Client, error) {
 	if next == nil {
 		next = http.DefaultTransport
 	}
-	key := apiKey
+	key := newSecret(apiKey)
 	if cfg.local {
-		key = ""
+		key = secret{}
 	}
 	wrapped.Transport = &authTransport{base: next, host: u.Host, scheme: u.Scheme, key: key, userAgent: cfg.userAgent}
 
 	return &Client{
-		lib: lib, base: base, host: u.Host, scheme: u.Scheme, apiKey: apiKey, hc: &wrapped,
+		lib: lib, base: base, host: u.Host, scheme: u.Scheme, apiKey: newSecret(apiKey), hc: &wrapped,
 		local: cfg.local, maxRetries: cfg.maxRetries, concurrency: cfg.concurrency, log: cfg.log, now: time.Now, sleep: sleepContext,
 	}, nil
 }
@@ -201,7 +201,7 @@ type authTransport struct {
 	base      http.RoundTripper
 	host      string
 	scheme    string
-	key       string
+	key       secret
 	userAgent string
 }
 
@@ -212,8 +212,8 @@ func (t *authTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	}
 	if r.URL.Host == t.host && r.URL.Scheme == t.scheme {
 		r.Header.Set("Zotero-API-Version", apiVersion)
-		if t.key != "" {
-			r.Header.Set("Zotero-API-Key", t.key)
+		if t.key.set() {
+			r.Header.Set("Zotero-API-Key", t.key.reveal())
 		}
 	}
 	return t.base.RoundTrip(r)

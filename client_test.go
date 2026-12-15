@@ -1,7 +1,10 @@
 package gotero
 
 import (
+	"bytes"
 	"errors"
+	"fmt"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -297,5 +300,27 @@ func TestKeyInfoNeverLeaksAnotherKeyInErrors(t *testing.T) {
 	}
 	if strings.Contains(err.Error(), other) || strings.Contains(garbled.logs.String(), other) {
 		t.Fatalf("decode error or log leaks the key: %v", err)
+	}
+}
+
+func TestAPIKeyIsHiddenFromFormattingAndLogging(t *testing.T) {
+	c, err := New(Library{Type: UserLibrary, ID: "1"}, testKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var buf bytes.Buffer
+	slog.New(slog.NewJSONHandler(&buf, nil)).Info("client", "key", c.apiKey, "client", c)
+
+	outputs := []string{buf.String(), fmt.Sprint(c.apiKey), fmt.Sprintf("%s|%q|%x|%#v", c.apiKey, c.apiKey, c.apiKey, c.apiKey)}
+	for _, verb := range []string{"%v", "%+v", "%#v", "%s"} {
+		outputs = append(outputs, fmt.Sprintf(verb, c), fmt.Sprintf(verb, c.hc.Transport))
+	}
+	for _, s := range outputs {
+		if strings.Contains(s, testKey) {
+			t.Fatalf("API key printed: %s", s)
+		}
+	}
+	if got := c.apiKey.reveal(); got != testKey {
+		t.Fatalf("reveal() = %q", got)
 	}
 }
