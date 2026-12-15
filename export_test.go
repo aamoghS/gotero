@@ -214,7 +214,7 @@ func TestExportCollectionEndToEnd(t *testing.T) {
 	}
 
 	root := filepath.Join(out, "Papers")
-	if got := listNames(t, root); !slices.Equal(got, []string{"Sub A", "Sub_B", "alpha (2).pdf", "alpha.pdf", "evil.pdf"}) {
+	if got := listNames(t, root); !slices.Equal(got, []string{manifestName, "Sub A", "Sub_B", "alpha (2).pdf", "alpha.pdf", "evil.pdf"}) {
 		t.Fatalf("root folder %v", got)
 	}
 	if readFile(t, root, "evil.pdf") != "evil content" {
@@ -225,7 +225,7 @@ func TestExportCollectionEndToEnd(t *testing.T) {
 	if !slices.Equal(rootAlphas, []string{"alpha one", "alpha two"}) {
 		t.Fatalf("colliding names lost a file: %v", rootAlphas)
 	}
-	if got := listNames(t, filepath.Join(root, "Sub A")); !slices.Equal(got, []string{"Deep", "alpha.pdf"}) {
+	if got := listNames(t, filepath.Join(root, "Sub A")); !slices.Equal(got, []string{manifestName, "Deep", "alpha.pdf"}) {
 		t.Fatalf("Sub A folder %v", got)
 	}
 	if readFile(t, root, "Sub A", "alpha.pdf") != "alpha sub" || readFile(t, root, "Sub A", "Deep", "deep.pdf") != "deep content" {
@@ -268,7 +268,7 @@ func TestExportCollectionIsRepeatable(t *testing.T) {
 	if after := lib.hits("ATT00001") + lib.hits("ATT00005"); after != before {
 		t.Fatal("unchanged files were downloaded again")
 	}
-	if got := listNames(t, filepath.Join(out, "Papers")); !slices.Equal(got, []string{"Sub A", "Sub_B", "alpha (2).pdf", "alpha.pdf", "evil.pdf"}) {
+	if got := listNames(t, filepath.Join(out, "Papers")); !slices.Equal(got, []string{manifestName, "Sub A", "Sub_B", "alpha (2).pdf", "alpha.pdf", "evil.pdf"}) {
 		t.Fatalf("second run changed the folder: %v", got)
 	}
 }
@@ -455,5 +455,367 @@ func TestExportTargetsVisitEachCollectionOnce(t *testing.T) {
 	want := []exportTarget{{"AAAA0001", filepath.Join("out", "A")}, {"BBBB0002", filepath.Join("out", "A", "B")}}
 	if !slices.Equal(got, want) {
 		t.Fatalf("targets %v, want %v", got, want)
+	}
+}
+
+// liveLibrary is a one-collection library whose attachments can change
+// between exports. Each attachment advertises an md5 that need not match what
+// the file endpoint serves.
+type liveLibrary struct {
+	mu   sync.Mutex
+	atts []*liveAtt
+}
+
+type liveAtt struct{ key, filename, body, md5 string }
+
+func (l *liveLibrary) set(key, filename, body string) {
+	l.setAdvertised(key, filename, body, sum(body))
+}
+
+func (l *liveLibrary) setAdvertised(key, filename, body, md5 string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for _, a := range l.atts {
+		if a.key == key {
+			a.filename, a.body, a.md5 = filename, body, md5
+			return
+		}
+	}
+	l.atts = append(l.atts, &liveAtt{key, filename, body, md5})
+}
+
+func (a *liveAtt) json() map[string]any {
+	j := attJSON(a.key, "", a.filename, "imported_file", "")
+	j["data"].(map[string]any)["md5"] = a.md5
+	return j
+}
+
+func (l *liveLibrary) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	switch p := r.URL.Path; {
+	case p == "/groups/1/collections":
+		writeJSON(w, 200, []any{collectionJSON("ROOT0001", "Papers", "")})
+	case p == "/groups/1/collections/ROOT0001/items/top":
+		var items []any
+		for _, a := range l.atts {
+			items = append(items, a.json())
+		}
+		w.Header().Set("Total-Results", fmt.Sprint(len(items)))
+		writeJSON(w, 200, items)
+	default:
+		for _, a := range l.atts {
+			switch p {
+			case "/groups/1/items/" + a.key + "/file":
+				_, _ = w.Write([]byte(a.body))
+				return
+			case "/groups/1/items/" + a.key:
+				writeJSON(w, 200, a.json())
+				return
+			}
+		}
+		http.NotFound(w, r)
+	}
+}
+
+func export(t *testing.T, env *testEnv, out string, concurrency int) ExportReport {
+	t.Helper()
+	rep, err := env.ExportCollection(t.Context(), "Papers", out, ExportOptions{Concurrency: concurrency})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return rep
+}
+
+func TestReExportReplacesTheAttachmentsOwnFileInPlace(t *testing.T) {
+	lib := &liveLibrary{}
+	env := newEnv(t, lib)
+	out := t.TempDir()
+	papers := filepath.Join(out, "Papers")
+
+	for run, body := range []string{"version one", "version two", "version three"} {
+		lib.set("ATT00001", "paper.pdf", body)
+		rep := export(t, env, out, 0)
+		if rep.Downloaded != 1 || rep.Failed != 0 {
+			t.Fatalf("run %d: %+v", run+1, rep)
+		}
+		if got := listNames(t, papers); !slices.Equal(got, []string{manifestName, "paper.pdf"}) {
+			t.Fatalf("run %d left %v, want one file that is updated in place", run+1, got)
+		}
+		if got := readFile(t, papers, "paper.pdf"); got != body {
+			t.Fatalf("run %d: paper.pdf holds %q, want %q", run+1, got, body)
+		}
+	}
+	if rep := export(t, env, out, 0); rep.Downloaded != 0 || rep.Skipped != 1 {
+		t.Fatalf("an unchanged re-export should skip: %+v", rep)
+	}
+}
+
+func TestReExportKeepsEachAttachmentsFileWhenNamesCollide(t *testing.T) {
+	lib := &liveLibrary{}
+	lib.set("ATT0000A", "same.pdf", "first")
+	lib.set("ATT0000B", "same.pdf", "second")
+	env := newEnv(t, lib)
+	out := t.TempDir()
+	papers := filepath.Join(out, "Papers")
+
+	export(t, env, out, 1)
+	if got := listNames(t, papers); !slices.Equal(got, []string{manifestName, "same (2).pdf", "same.pdf"}) {
+		t.Fatalf("first run left %v", got)
+	}
+	lib.set("ATT0000B", "same.pdf", "second, edited")
+	rep := export(t, env, out, 1)
+	if rep.Downloaded != 1 || rep.Skipped != 1 {
+		t.Fatalf("second run %+v, want one update and one skip", rep)
+	}
+	if got := listNames(t, papers); !slices.Equal(got, []string{manifestName, "same (2).pdf", "same.pdf"}) {
+		t.Fatalf("second run left %v, want no third copy", got)
+	}
+	if readFile(t, papers, "same.pdf") != "first" || readFile(t, papers, "same (2).pdf") != "second, edited" {
+		t.Fatal("an attachment's file was swapped or not updated")
+	}
+}
+
+func TestDownloadWithWrongChecksumFailsAndLeavesNothingNew(t *testing.T) {
+	lib := &liveLibrary{}
+	lib.setAdvertised("ATT00001", "paper.pdf", "corrupt bytes", sum("the real bytes"))
+	env := newEnv(t, lib, WithMaxRetries(0))
+	out := t.TempDir()
+	papers := filepath.Join(out, "Papers")
+
+	rep := export(t, env, out, 0)
+	if rep.Failed != 1 || rep.Downloaded != 0 || !strings.Contains(rep.Errors[0].Error(), "checksum") {
+		t.Fatalf("report %+v, want one checksum failure", rep)
+	}
+	if got := listNames(t, papers); len(got) != 0 {
+		t.Fatalf("a corrupt download left %v", got)
+	}
+
+	lib.set("ATT00001", "paper.pdf", "good")
+	export(t, env, out, 0)
+	lib.setAdvertised("ATT00001", "paper.pdf", "corrupt again", sum("good v2"))
+	if rep := export(t, env, out, 0); rep.Failed != 1 {
+		t.Fatalf("report %+v", rep)
+	}
+	if got := readFile(t, papers, "paper.pdf"); got != "good" {
+		t.Fatalf("a corrupt update replaced the file with %q", got)
+	}
+	if got := listNames(t, papers); !slices.Equal(got, []string{manifestName, "paper.pdf"}) {
+		t.Fatalf("left %v", got)
+	}
+
+	dir := t.TempDir()
+	if _, err := env.Dump(t.Context(), "ATT00001", dir); err == nil || !strings.Contains(err.Error(), "checksum") {
+		t.Fatalf("Dump err = %v, want a checksum error", err)
+	}
+	if got := listNames(t, dir); len(got) != 0 {
+		t.Fatalf("Dump left %v", got)
+	}
+}
+
+func TestExportIgnoresAManifestEntryThatPointsOutsideTheFolder(t *testing.T) {
+	lib := &liveLibrary{}
+	lib.set("ATT00001", "paper.pdf", "content")
+	env := newEnv(t, lib)
+	base := t.TempDir()
+	out := filepath.Join(base, "out")
+	papers := filepath.Join(out, "Papers")
+	if err := os.MkdirAll(papers, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(papers, manifestName), []byte(`{"ATT00001":"../../escaped.pdf"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	export(t, env, out, 0)
+	if got := listNames(t, base); !slices.Equal(got, []string{"out"}) {
+		t.Fatalf("export wrote outside the output directory: %v", got)
+	}
+	if got := readFile(t, papers, "paper.pdf"); got != "content" {
+		t.Fatalf("paper.pdf holds %q", got)
+	}
+}
+
+func TestConcurrentDumpsWithTheSameFilenameKeepEveryFile(t *testing.T) {
+	lib := newFakeLibrary(t)
+	lib.gate = true
+	keys := []string{"ATT0000A", "ATT0000B", "ATT0000C", "ATT0000D"}
+	for _, k := range keys {
+		lib.addAttachment(k, "", "same.pdf", "imported_file", "content of "+k)
+	}
+	env := newEnv(t, lib.mux)
+	dir := t.TempDir()
+
+	var (
+		wg    sync.WaitGroup
+		mu    sync.Mutex
+		paths = map[string]bool{}
+	)
+	for _, k := range keys {
+		wg.Go(func() {
+			p, err := env.Dump(t.Context(), k, dir)
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			paths[p] = true
+		})
+	}
+	wg.Wait()
+
+	if len(paths) != 4 {
+		t.Fatalf("Dumps returned %d distinct paths, want 4: %v", len(paths), paths)
+	}
+	got := map[string]bool{}
+	for p := range paths {
+		got[readFile(t, p)] = true
+	}
+	for _, k := range keys {
+		if !got["content of "+k] {
+			t.Errorf("the file for %s was overwritten", k)
+		}
+	}
+	if m := readManifest(mustOpenRoot(t, dir), "."); len(m) != 4 {
+		t.Errorf("manifest %v lost entries of concurrent dumps", m)
+	}
+}
+
+func mustOpenRoot(t *testing.T, dir string) *os.Root {
+	t.Helper()
+	r, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { r.Close() })
+	return r
+}
+
+func evilKeyServer(key, filename string) http.HandlerFunc {
+	att := func() map[string]any {
+		return map[string]any{"key": key, "version": 1, "meta": map[string]any{}, "data": map[string]any{
+			"key": key, "version": 1, "itemType": "attachment", "linkMode": "imported_file",
+			"contentType": "application/pdf", "filename": filename, "title": "",
+		}}
+	}
+	return func(w http.ResponseWriter, r *http.Request) {
+		switch p := r.URL.Path; {
+		case strings.HasSuffix(p, "/file"):
+			_, _ = w.Write([]byte("PWNED"))
+		case strings.HasSuffix(p, "/collections"):
+			writeJSON(w, 200, []any{collectionJSON("COLL0001", "Papers", "")})
+		case strings.HasSuffix(p, "/items/top"):
+			writeJSON(w, 200, []any{att()})
+		default:
+			writeJSON(w, 200, att())
+		}
+	}
+}
+
+func TestServerSuppliedKeysCannotEscapeTheOutputDirectory(t *testing.T) {
+	for _, key := range []string{"../../escaped/", `..\..\escaped\`, "../../../../escaped", ".."} {
+		for _, filename := range []string{"", ".."} {
+			t.Run(fmt.Sprintf("key=%q,filename=%q", key, filename), func(t *testing.T) {
+				env := newEnv(t, evilKeyServer(key, filename))
+				base := t.TempDir()
+				out := filepath.Join(base, "a", "b", "out")
+
+				p, err := env.Dump(t.Context(), "ABCD2345", out)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if rel, err := filepath.Rel(out, p); err != nil || rel == ".." || filepath.Dir(rel) != "." {
+					t.Fatalf("Dump wrote %q outside %q", p, out)
+				}
+				rep, err := env.ExportCollection(t.Context(), "Papers", out, ExportOptions{})
+				if err != nil || rep.Downloaded+rep.Skipped != 1 {
+					t.Fatalf("export %+v, %v", rep, err)
+				}
+				if got := listNames(t, filepath.Join(base, "a", "b")); !slices.Equal(got, []string{"out"}) {
+					t.Fatalf("something was written beside the output directory: %v", got)
+				}
+				if got := listNames(t, filepath.Join(base, "a")); !slices.Equal(got, []string{"b"}) {
+					t.Fatalf("something was written above the output directory: %v", got)
+				}
+			})
+		}
+	}
+}
+
+func TestExportDoesNotFollowASymlinkOutOfTheOutputDirectory(t *testing.T) {
+	lib := &liveLibrary{}
+	lib.set("ATT00001", "paper.pdf", "content")
+	env := newEnv(t, lib)
+	base := t.TempDir()
+	out, outside := filepath.Join(base, "out"), filepath.Join(base, "outside")
+	for _, d := range []string{out, outside} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink(outside, filepath.Join(out, "Papers")); err != nil {
+		t.Skipf("cannot create symlinks here: %v", err)
+	}
+
+	if _, err := env.ExportCollection(t.Context(), "Papers", out, ExportOptions{}); err == nil {
+		t.Fatal("want an error when the collection folder is a symlink leaving the output directory")
+	}
+	if got := listNames(t, outside); len(got) != 0 {
+		t.Fatalf("export followed the symlink and wrote %v", got)
+	}
+}
+
+func TestExportedPDFsAlwaysEndInPDFAndLoseBidiControls(t *testing.T) {
+	lib := &liveLibrary{}
+	lib.set("ATT0000A", "Paper\u202efdp.exe", "a")
+	lib.set("ATT0000B", "report.exe", "b")
+	lib.set("ATT0000C", "Normal.PDF", "c")
+	lib.set("ATT0000D", "", "d")
+	env := newEnv(t, lib)
+	out := t.TempDir()
+
+	export(t, env, out, 0)
+	got := listNames(t, filepath.Join(out, "Papers"))
+	want := []string{manifestName, "ATT0000D.pdf", "Normal.PDF", "Paperfdp.exe.pdf", "report.exe.pdf"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("names %q, want %q", got, want)
+	}
+}
+
+func TestExportReturnsListingFailuresAndStillExportsTheRest(t *testing.T) {
+	f := newFakeLibrary(t)
+	f.serveList("/groups/1/collections",
+		collectionJSON("ROOT0001", "Papers", ""),
+		collectionJSON("SUBA0001", "Sub A", "ROOT0001"),
+	)
+	f.serveList("/groups/1/collections/ROOT0001/items/top", f.addAttachment("ATT00001", "", "root.pdf", "imported_file", "root content"))
+	f.mux.HandleFunc("GET /groups/1/collections/SUBA0001/items/top", func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "boom", http.StatusInternalServerError)
+	})
+	env := newEnv(t, f.mux, WithMaxRetries(0))
+	out := t.TempDir()
+
+	rep, err := env.ExportCollection(t.Context(), "Papers", out, ExportOptions{})
+	var apiErr *APIError
+	if !errors.As(err, &apiErr) || apiErr.StatusCode != 500 || !strings.Contains(err.Error(), "SUBA0001") {
+		t.Fatalf("err = %v, want the failed listing of SUBA0001", err)
+	}
+	if rep.Failed != 0 || rep.Downloaded != 1 || readFile(t, out, "Papers", "root.pdf") != "root content" {
+		t.Fatalf("report %+v, want the rest of the export to finish", rep)
+	}
+}
+
+func TestExportReturnsAnErrorWhenChildrenCannotBeListed(t *testing.T) {
+	f := newFakeLibrary(t)
+	f.serveList("/groups/1/collections", collectionJSON("ROOT0001", "Papers", ""))
+	f.serveList("/groups/1/collections/ROOT0001/items/top", parentJSON("PARENT01", 1))
+	f.mux.HandleFunc("GET /groups/1/items/PARENT01/children", func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "boom", http.StatusInternalServerError)
+	})
+	env := newEnv(t, f.mux, WithMaxRetries(0))
+	_, err := env.ExportCollection(t.Context(), "Papers", t.TempDir(), ExportOptions{})
+	if err == nil || !strings.Contains(err.Error(), "PARENT01") {
+		t.Fatalf("err = %v, want the failed children listing of PARENT01", err)
 	}
 }

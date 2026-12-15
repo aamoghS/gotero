@@ -7,9 +7,10 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"os"
+	"path"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 )
 
@@ -29,6 +30,8 @@ func (c *Client) File(ctx context.Context, key string) (io.ReadCloser, error) {
 // path. The name comes from the item, made safe for the filesystem, and an
 // existing different file is never overwritten. If a file with the same
 // checksum is already there, nothing is downloaded and that path is returned.
+// Dumping the same attachment again replaces its own earlier file, which dir's
+// .gotero.json file tracks.
 func (c *Client) Dump(ctx context.Context, key, dir string) (string, error) {
 	att, err := c.Item(ctx, key, nil)
 	if err != nil {
@@ -37,7 +40,12 @@ func (c *Client) Dump(ctx context.Context, key, dir string) (string, error) {
 	if !hasStoredFile(att.Data) {
 		return "", fmt.Errorf("%w: item %s is a %s attachment", ErrNoStoredFile, key, cmp.Or(att.Data.LinkMode, att.Data.ItemType))
 	}
-	p, _, err := c.download(ctx, newFileNamer(), dir, att)
+	s, err := openStore(dir)
+	if err != nil {
+		return "", err
+	}
+	defer s.close()
+	p, _, err := c.download(ctx, s, ".", att)
 	return p, err
 }
 
@@ -45,57 +53,63 @@ func hasStoredFile(d ItemData) bool {
 	return d.ItemType == "attachment" && (d.LinkMode == "imported_file" || d.LinkMode == "imported_url")
 }
 
-// download writes att's file into dir under a safe, unused name. The bytes
-// land in a temp file that is renamed into place only once complete, so a
-// failure leaves nothing behind.
-func (c *Client) download(ctx context.Context, namer *fileNamer, dir string, att Item) (p string, skipped bool, err error) {
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+// attachmentName is the file name an attachment is saved under: its filename
+// or title cleaned for the filesystem, always ending in .pdf for a PDF so a
+// server cannot make an executable out of one.
+func attachmentName(att Item) string {
+	name := sanitizeFilename(cmp.Or(att.Data.Filename, att.Data.Title, att.Key), att.Key)
+	if att.Data.ContentType == "application/pdf" && !strings.EqualFold(path.Ext(name), ".pdf") {
+		name += ".pdf"
+	}
+	return name
+}
+
+// comparableSum returns the md5 to verify and compare att's file against, or
+// "" when it cannot be trusted to describe the bytes the file endpoint serves.
+// Single files (PDFs, imported_file) are stored as uploaded. Snapshots are
+// zipped, and their md5 is not the md5 of what is downloaded.
+func comparableSum(d ItemData) string {
+	if d.ContentType == "application/pdf" || d.LinkMode == "imported_file" {
+		return strings.ToLower(d.MD5)
+	}
+	return ""
+}
+
+// download writes att's file into the folder rel of the store under a safe,
+// unused name. The bytes land in a temp file that is renamed into place only
+// once complete and checked against the server's md5, so a failure leaves
+// nothing behind. An attachment downloaded before replaces its own file.
+func (c *Client) download(ctx context.Context, s *fileStore, rel string, att Item) (p string, skipped bool, err error) {
+	f, err := s.folder(rel)
+	if err != nil {
 		return "", false, err
 	}
-	name := sanitizeFilename(cmp.Or(att.Data.Filename, att.Data.Title, att.Key), att.Key)
-	p, skip := namer.claim(dir, name, att.Data.MD5)
-	if skip {
+	sum := comparableSum(att.Data)
+	cl, err := f.claim(att.Key, attachmentName(att), sum)
+	if err != nil {
+		return "", false, err
+	}
+	p = filepath.Join(s.base, rel, cl.name)
+	if cl.action == placeSkip {
+		if cl.adopted {
+			c.saveManifest(f)
+		}
 		return p, true, nil
 	}
-	if err := c.fetchTo(ctx, att.Key, p); err != nil {
-		namer.release(p)
+	if err := c.fetchTo(ctx, f, cl.name, att.Key, sum); err != nil {
+		f.release(cl.name, cl.action)
 		return "", false, err
+	}
+	if err := f.commit(att.Key, cl.name, sum); err != nil {
+		c.log.Warn("zotero: could not update the manifest", "folder", filepath.Join(s.base, rel), "error", err)
 	}
 	return p, false, nil
 }
 
-func (c *Client) fetchTo(ctx context.Context, key, dest string) (err error) {
-	rc, err := c.File(ctx, key)
-	if err != nil {
-		return err
+func (c *Client) saveManifest(f *folder) {
+	if err := f.save(); err != nil {
+		c.log.Warn("zotero: could not update the manifest", "folder", filepath.Join(f.s.base, f.rel), "error", err)
 	}
-	defer rc.Close()
-
-	tmp, err := os.CreateTemp(filepath.Dir(dest), ".gotero-*.part")
-	if err != nil {
-		return err
-	}
-	committed := false
-	defer func() {
-		if !committed {
-			tmp.Close()
-			os.Remove(tmp.Name())
-		}
-	}()
-	if _, err := io.Copy(tmp, rc); err != nil {
-		return fmt.Errorf("zotero: download %s: %w", filepath.Base(dest), err)
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	if err := os.Chmod(tmp.Name(), 0o644); err != nil {
-		return err
-	}
-	if err := os.Rename(tmp.Name(), dest); err != nil {
-		return err
-	}
-	committed = true
-	return nil
 }
 
 // ExportOptions tunes ExportCollection.
@@ -130,14 +144,16 @@ type ExportReport struct {
 }
 
 type exporter struct {
-	c     *Client
-	namer *fileNamer
-	mu    sync.Mutex
-	rep   ExportReport
+	c  *Client
+	st *fileStore
+
+	mu       sync.Mutex
+	rep      ExportReport
+	listErrs []error
 }
 
 type exportJob struct {
-	dir  string
+	dir  string // folder relative to the output directory
 	item Item
 }
 
@@ -167,9 +183,15 @@ func exportTargets(n *CollectionNode, parent string) []exportTarget {
 
 // ExportCollection downloads every stored PDF in the top-level collection
 // called name into outDir, mirroring its subcollections as folders. Failures
-// of single items are reported in ExportReport and do not stop the export;
-// the returned error is non-nil only when the export could not run to the end
-// (collection not found, a listing failed, or ctx was cancelled).
+// of single items are reported in ExportReport and do not stop the export.
+// The returned error is non-nil when the export could not run to the end:
+// the collection was not found, a listing failed (the rest is still
+// exported), or ctx was cancelled.
+//
+// Every file is written through an os.Root on outDir, so nothing lands outside
+// it. A folder's .gotero.json file records which attachment each file holds,
+// so exporting again replaces a file whose attachment changed instead of
+// adding "name (2).pdf" next to it.
 func (c *Client) ExportCollection(ctx context.Context, name, outDir string, opts ExportOptions) (ExportReport, error) {
 	roots, err := c.AllCollections(ctx, "")
 	if err != nil {
@@ -180,14 +202,19 @@ func (c *Client) ExportCollection(ctx context.Context, name, outDir string, opts
 		return ExportReport{}, fmt.Errorf("%w: top-level collection %q", ErrNotFound, name)
 	}
 
-	targets := exportTargets(roots[i], outDir)
+	st, err := openStore(outDir)
+	if err != nil {
+		return ExportReport{}, err
+	}
+	defer st.close()
+	targets := exportTargets(roots[i], "")
 	for _, t := range targets {
-		if err := os.MkdirAll(t.dir, 0o755); err != nil {
+		if err := st.mkdir(t.dir); err != nil {
 			return ExportReport{}, err
 		}
 	}
 
-	ex := &exporter{c: c, namer: newFileNamer()}
+	ex := &exporter{c: c, st: st}
 	jobs := make(chan exportJob)
 	var wg sync.WaitGroup
 	for range max(cmp.Or(opts.Concurrency, defaultExportConcurrency), 1) {
@@ -202,7 +229,7 @@ produce:
 	for _, t := range targets {
 		for item, err := range c.CollectionItemsTop(t.key, nil).All(ctx) {
 			if err != nil {
-				ex.fail(ctx, t.key, t.dir, err)
+				ex.listFailed(ctx, fmt.Errorf("zotero: list items of collection %s (folder %q): %w", t.key, t.dir, err))
 				break
 			}
 			select {
@@ -216,7 +243,10 @@ produce:
 	wg.Wait()
 
 	slices.Sort(ex.rep.Files)
-	return ex.rep, ctx.Err()
+	if len(ex.listErrs) == 0 {
+		return ex.rep, ctx.Err()
+	}
+	return ex.rep, errors.Join(append(ex.listErrs, ctx.Err())...)
 }
 
 func (e *exporter) process(ctx context.Context, j exportJob) {
@@ -230,7 +260,7 @@ func (e *exporter) process(ctx context.Context, j exportJob) {
 	case j.item.Meta.NumChildren > 0:
 		for child, err := range e.c.Children(j.item.Key, nil).All(ctx) {
 			if err != nil {
-				e.fail(ctx, j.item.Key, j.item.Data.Title, err)
+				e.listFailed(ctx, fmt.Errorf("zotero: list children of item %s: %w", j.item.Key, err))
 				return
 			}
 			if child.Data.ItemType == "attachment" {
@@ -252,7 +282,7 @@ func (e *exporter) attachment(ctx context.Context, dir string, a Item) {
 		e.count(func(r *ExportReport) { r.Skipped++ })
 		return
 	}
-	p, skipped, err := e.c.download(ctx, e.namer, dir, a)
+	p, skipped, err := e.c.download(ctx, e.st, dir, a)
 	switch {
 	case err != nil:
 		e.fail(ctx, a.Key, cmp.Or(a.Data.Filename, a.Data.Title), err)
@@ -283,4 +313,16 @@ func (e *exporter) fail(ctx context.Context, key, name string, err error) {
 		r.Failed++
 		r.Errors = append(r.Errors, ExportError{ItemKey: key, Name: name, Err: err})
 	})
+}
+
+// listFailed records a listing that failed. The export carries on with the
+// rest, and ExportCollection returns the error.
+func (e *exporter) listFailed(ctx context.Context, err error) {
+	if ctx.Err() != nil && errors.Is(err, ctx.Err()) {
+		return
+	}
+	e.c.log.Warn("zotero export: listing failed", "error", err)
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.listErrs = append(e.listErrs, err)
 }
