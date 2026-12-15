@@ -27,6 +27,9 @@ const defaultExportConcurrency = 8
 // redirect to a file:// URL, which an HTTP client cannot follow, so in local
 // mode File opens that file on disk instead.
 func (c *Client) File(ctx context.Context, key string) (io.ReadCloser, error) {
+	if err := checkKeys(key); err != nil {
+		return nil, err
+	}
 	resp, err := c.do(ctx, request{method: http.MethodGet, path: c.path("items", key, "file"), noFollow: c.local})
 	if err != nil {
 		return nil, err

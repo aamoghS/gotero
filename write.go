@@ -262,6 +262,9 @@ func itemWithIdentity(it Item) ItemData {
 // Version is sent as If-Unmodified-Since-Version.
 func (c *Client) UpdateItem(ctx context.Context, item Item) (int, error) {
 	d := itemWithIdentity(item)
+	if err := checkKeys(d.Key); err != nil {
+		return 0, err
+	}
 	return c.sendObject(ctx, http.MethodPatch, c.path("items", d.Key), d, d.Version, "item "+d.Key)
 }
 
@@ -292,6 +295,9 @@ func (c *Client) ReplaceItem(ctx context.Context, item Item, opts ...WriteOption
 	d := itemWithIdentity(item)
 	if d.Key == "" {
 		return 0, errors.New("zotero: item has no key")
+	}
+	if err := checkKeys(d.Key); err != nil {
+		return 0, err
 	}
 	if v := writeVersion(opts); v > 0 {
 		d.Version = v
@@ -330,6 +336,9 @@ func collectionWithIdentity(col Collection) CollectionData {
 // UpdateCollection patches one collection and returns the new library version.
 func (c *Client) UpdateCollection(ctx context.Context, col Collection) (int, error) {
 	d := collectionWithIdentity(col)
+	if err := checkKeys(d.Key); err != nil {
+		return 0, err
+	}
 	return c.sendObject(ctx, http.MethodPatch, c.path("collections", d.Key), d, d.Version, "collection "+d.Key)
 }
 
@@ -346,6 +355,9 @@ func (c *Client) ReplaceCollection(ctx context.Context, col Collection, opts ...
 	d := collectionWithIdentity(col)
 	if d.Key == "" {
 		return 0, errors.New("zotero: collection has no key")
+	}
+	if err := checkKeys(d.Key); err != nil {
+		return 0, err
 	}
 	if v := writeVersion(opts); v > 0 {
 		d.Version = v
@@ -514,6 +526,9 @@ func (c *Client) DeleteSetting(ctx context.Context, key string, opts ...WriteOpt
 // SetFullText stores indexed full text for an attachment item.
 func (c *Client) SetFullText(ctx context.Context, key string, ft FullTextContent) error {
 	if err := c.checkWritable(); err != nil {
+		return err
+	}
+	if err := checkKeys(key); err != nil {
 		return err
 	}
 	b, err := json.Marshal(ft)

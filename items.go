@@ -30,22 +30,34 @@ func (c *Client) Publications(p *Params) List[Item] {
 
 // Children lists the child items (notes, attachments) of an item.
 func (c *Client) Children(key string, p *Params) List[Item] {
+	if err := checkKeys(key); err != nil {
+		return failedList[Item](err)
+	}
 	return listAt[Item](c, p, "items", key, "children")
 }
 
 // CollectionItems lists the items in a collection, children included.
 func (c *Client) CollectionItems(key string, p *Params) List[Item] {
+	if err := checkKeys(key); err != nil {
+		return failedList[Item](err)
+	}
 	return listAt[Item](c, p, "collections", key, "items")
 }
 
 // CollectionItemsTop lists the top-level items in a collection.
 func (c *Client) CollectionItemsTop(key string, p *Params) List[Item] {
+	if err := checkKeys(key); err != nil {
+		return failedList[Item](err)
+	}
 	return listAt[Item](c, p, "collections", key, "items", "top")
 }
 
 // Item fetches one item by key.
 func (c *Client) Item(ctx context.Context, key string, p *Params) (Item, error) {
 	var it Item
+	if err := checkKeys(key); err != nil {
+		return it, err
+	}
 	_, err := c.doJSON(ctx, request{method: http.MethodGet, path: c.path("items", key), query: p.values(), header: p.header()}, &it)
 	return it, err
 }

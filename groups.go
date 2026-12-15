@@ -66,6 +66,9 @@ func (c *Client) KeyInfo(ctx context.Context, key string) (KeyInfo, error) {
 	path := "/keys/current"
 	switch {
 	case key != "":
+		if err := checkKeys(key); err != nil {
+			return KeyInfo{}, errors.New("zotero: invalid API key")
+		}
 		path = "/keys/" + url.PathEscape(key)
 	case !c.apiKey.set():
 		return KeyInfo{}, errors.New("zotero: no API key to inspect")

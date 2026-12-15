@@ -56,8 +56,8 @@ func (c *Client) Settings(ctx context.Context, opts ...ReadOption) (map[string]S
 
 // Setting returns one setting by key. A missing setting is ErrNotFound.
 func (c *Client) Setting(ctx context.Context, key string, opts ...ReadOption) (Setting, error) {
-	if key == "" {
-		return Setting{}, errNoSettingKey
+	if err := checkKeys(key); err != nil {
+		return Setting{}, err
 	}
 	var s Setting
 	_, err := c.doJSON(ctx, request{method: http.MethodGet, path: c.path("settings", key), header: readHeader(opts)}, &s)
