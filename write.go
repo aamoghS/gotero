@@ -396,8 +396,7 @@ func (c *Client) CreateSearches(ctx context.Context, searches []SearchData, opts
 // UpdateSearches updates saved searches, 50 per request. Each search's own
 // Version guards against overwriting a newer edit. Name and Conditions are
 // always sent, so pass a search as you read it. An entry with no key is
-// created, without the write token CreateSearches adds; use CreateSearches for
-// new searches.
+// refused before anything is sent; use CreateSearches for new searches.
 func (c *Client) UpdateSearches(ctx context.Context, searches []Search, opts ...WriteOption) (WriteResult, error) {
 	datas := make([]SearchData, len(searches))
 	for i, s := range searches {
@@ -407,6 +406,9 @@ func (c *Client) UpdateSearches(ctx context.Context, searches []Search, opts ...
 		}
 		if datas[i].Version == 0 {
 			datas[i].Version = s.Version
+		}
+		if datas[i].Key == "" {
+			return WriteResult{}, fmt.Errorf("zotero: search %d has no key; use CreateSearches to create searches", i)
 		}
 	}
 	objs, err := marshalAll(datas)

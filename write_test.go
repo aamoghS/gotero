@@ -610,6 +610,19 @@ func TestUpdateSearchesUsesIdentityFromSearchAndHonorsIfVersion(t *testing.T) {
 	}
 }
 
+func TestUpdateSearchesRefusesAKeylessEntryBeforeSendingAnything(t *testing.T) {
+	rec := &recorder{}
+	env := newEnv(t, rec.wrap(func(w http.ResponseWriter, r *http.Request) { writeJSON(w, http.StatusOK, map[string]any{}) }))
+	searches := []Search{searchOf("SRCH0001", 6, "S"), searchOf("", 0, "New")}
+	_, err := env.UpdateSearches(t.Context(), searches)
+	if err == nil || !strings.Contains(err.Error(), "CreateSearches") {
+		t.Fatalf("err = %v, want one that points to CreateSearches", err)
+	}
+	if rec.count() != 0 {
+		t.Fatalf("a refused update sent %d requests, the keyed entry included", rec.count())
+	}
+}
+
 func TestUpdateSearchesMaps412AndEmptyInputSendsNothing(t *testing.T) {
 	rec := &recorder{}
 	env := newEnv(t, rec.wrap(func(w http.ResponseWriter, r *http.Request) {
