@@ -30,15 +30,11 @@ const (
 // dumps into one folder do not lose each other's entries.
 var manifestMu sync.Mutex
 
-// attachmentLocks serializes concurrent downloads of the same attachment key
-// into the same directory in this process, so two callers do not both treat it
-// as new and leave a duplicate file behind.
+// attachmentLocks serializes concurrent downloads of the same attachment in
+// this process, so two callers do not both treat it as new and leave a
+// duplicate file behind. The lock is per attachment key, not per directory:
+// comparing directories by path misses case-insensitive and symlinked aliases.
 var attachmentLocks keyLocks
-
-type attachmentLockKey struct {
-	dir string
-	key string
-}
 
 type keyLockEntry struct {
 	ch   chan struct{}
@@ -47,16 +43,16 @@ type keyLockEntry struct {
 
 type keyLocks struct {
 	mu      sync.Mutex
-	entries map[attachmentLockKey]*keyLockEntry
+	entries map[string]*keyLockEntry
 }
 
-func (l *keyLocks) lock(ctx context.Context, key attachmentLockKey) (func(), error) {
+func (l *keyLocks) lock(ctx context.Context, key string) (func(), error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 	l.mu.Lock()
 	if l.entries == nil {
-		l.entries = map[attachmentLockKey]*keyLockEntry{}
+		l.entries = map[string]*keyLockEntry{}
 	}
 	e, ok := l.entries[key]
 	if !ok {
@@ -190,18 +186,6 @@ type claimResult struct {
 	name    string
 	action  placement
 	adopted bool // an unrecorded file with the right content was adopted, so the manifest changed
-}
-
-// lockKey identifies key's attachment lock for this folder.
-func (f *folder) lockKey(key string) attachmentLockKey {
-	dir := filepath.Join(f.s.base, f.rel)
-	if abs, err := filepath.Abs(dir); err == nil {
-		dir = abs
-	}
-	if real, err := filepath.EvalSymlinks(dir); err == nil {
-		dir = real
-	}
-	return attachmentLockKey{dir: dir, key: key}
 }
 
 // claim picks the file name for the attachment key, whose preferred name is

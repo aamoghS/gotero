@@ -137,7 +137,7 @@ func (c *Client) download(ctx context.Context, s *fileStore, rel string, att Ite
 	if err != nil {
 		return "", false, err
 	}
-	unlock, err := attachmentLocks.lock(ctx, f.lockKey(att.Key))
+	unlock, err := attachmentLocks.lock(ctx, att.Key)
 	if err != nil {
 		return "", false, err
 	}
