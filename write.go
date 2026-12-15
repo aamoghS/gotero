@@ -1,6 +1,7 @@
 package gotero
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -497,7 +498,7 @@ func (c *Client) patchItems(ctx context.Context, items []Item, opts []WriteOptio
 // the library version afterwards. A Setting's Version is sent when it is not 0.
 // Unless IfVersion is given the current library version is fetched first,
 // because Zotero's own client always sends one. Keys must be letters, digits
-// and underscores.
+// and underscores. A Value that is empty or JSON null is refused.
 func (c *Client) SetSettings(ctx context.Context, settings map[string]Setting, opts ...WriteOption) (int, error) {
 	if err := c.checkWritable(); err != nil {
 		return 0, err
@@ -510,7 +511,7 @@ func (c *Client) SetSettings(ctx context.Context, settings map[string]Setting, o
 		if err := checkSettingKey(key); err != nil {
 			return 0, err
 		}
-		if len(s.Value) == 0 {
+		if v := bytes.TrimSpace(s.Value); len(v) == 0 || string(v) == "null" {
 			return 0, fmt.Errorf("zotero: setting %q has no value", key)
 		}
 	}

@@ -266,6 +266,25 @@ func TestDeleteSettingMaps412(t *testing.T) {
 	}
 }
 
+func TestSetSettingsTreatsJSONNullAsMissing(t *testing.T) {
+	rec := &recorder{}
+	env := newEnv(t, rec.wrap(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusNoContent) }))
+	ctx := t.Context()
+	for _, v := range []string{"null", " null\n", "\t", ""} {
+		if _, err := env.SetSettings(ctx, map[string]Setting{"k": {Value: json.RawMessage(v)}}, IfVersion(5)); err == nil {
+			t.Errorf("SetSettings with value %q succeeded", v)
+		}
+	}
+	if rec.count() != 0 {
+		t.Fatalf("refused settings sent %d requests", rec.count())
+	}
+	for _, v := range []string{"0", "false", `""`, "[]", "{}"} {
+		if _, err := env.SetSettings(ctx, map[string]Setting{"k": {Value: json.RawMessage(v)}}, IfVersion(5)); err != nil {
+			t.Errorf("SetSettings with value %s = %v", v, err)
+		}
+	}
+}
+
 func TestSettingKeysThatAreNotPlainNamesAreRefusedWithoutARequest(t *testing.T) {
 	rec := &recorder{}
 	env := newEnv(t, rec.wrap(func(w http.ResponseWriter, r *http.Request) {
