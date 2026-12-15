@@ -32,7 +32,7 @@ func (c *Client) Collection(ctx context.Context, key string) (Collection, error)
 
 // CollectionVersions maps collection keys to their versions.
 func (c *Client) CollectionVersions(ctx context.Context, p *Params) (map[string]int, error) {
-	return c.versions(ctx, c.path("collections"), versionQuery(p))
+	return c.versions(ctx, c.path("collections"), versionQuery(p), p.header())
 }
 
 // AllCollections returns the collection tree below root with siblings sorted

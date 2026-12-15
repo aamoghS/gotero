@@ -46,7 +46,7 @@ func (c *Client) CollectionItemsTop(key string, p *Params) List[Item] {
 // Item fetches one item by key.
 func (c *Client) Item(ctx context.Context, key string, p *Params) (Item, error) {
 	var it Item
-	_, err := c.getJSON(ctx, c.path("items", key), p.values(), &it)
+	_, err := c.doJSON(ctx, request{method: http.MethodGet, path: c.path("items", key), query: p.values(), header: p.header()}, &it)
 	return it, err
 }
 
@@ -61,7 +61,7 @@ func (c *Client) NumCollectionItems(ctx context.Context, key string) (int, error
 // ItemVersions maps item keys to their versions. Set Params.Since to list
 // only what changed after a library version.
 func (c *Client) ItemVersions(ctx context.Context, p *Params) (map[string]int, error) {
-	return c.versions(ctx, c.path("items"), versionQuery(p))
+	return c.versions(ctx, c.path("items"), versionQuery(p), p.header())
 }
 
 // sinceQuery sends since even when it is 0, which asks for everything: the

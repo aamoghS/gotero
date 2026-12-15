@@ -22,5 +22,5 @@ func (c *Client) FullText(ctx context.Context, key string) (FullTextContent, err
 // NewFullText maps the keys of items whose full text changed after library
 // version since to the version of that content.
 func (c *Client) NewFullText(ctx context.Context, since int) (map[string]int, error) {
-	return c.versions(ctx, c.path("fulltext"), sinceQuery(since))
+	return c.versions(ctx, c.path("fulltext"), sinceQuery(since), nil)
 }

@@ -7,7 +7,10 @@ import (
 )
 
 // Sentinel errors for Zotero API failure statuses. Match them with errors.Is.
+// ErrNotModified is the answer to a conditional read, see
+// Params.IfModifiedSinceVersion, rather than a failure.
 var (
+	ErrNotModified          = errors.New("zotero: not modified since the given version")
 	ErrBadRequest           = errors.New("zotero: bad request")
 	ErrForbidden            = errors.New("zotero: forbidden")
 	ErrNotFound             = errors.New("zotero: not found")
@@ -28,6 +31,7 @@ var (
 )
 
 var statusSentinels = map[int]error{
+	http.StatusNotModified:           ErrNotModified,
 	http.StatusBadRequest:            ErrBadRequest,
 	http.StatusForbidden:             ErrForbidden,
 	http.StatusNotFound:              ErrNotFound,
