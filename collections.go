@@ -37,7 +37,9 @@ func (c *Client) CollectionVersions(ctx context.Context, p *Params) (map[string]
 
 // AllCollections returns the collection tree below root with siblings sorted
 // by name. An empty root means the whole library. It reads every collection
-// in one paginated listing and builds the tree locally.
+// in one paginated listing and builds the tree locally. The first entry for a
+// key wins, and collections that are their own ancestor are left out, so the
+// result is always finite.
 func (c *Client) AllCollections(ctx context.Context, root string) ([]*CollectionNode, error) {
 	all, err := c.Collections(nil).Collect(ctx)
 	if err != nil {
@@ -45,28 +47,45 @@ func (c *Client) AllCollections(ctx context.Context, root string) ([]*Collection
 	}
 	nodes := make(map[string]*CollectionNode, len(all))
 	for _, col := range all {
-		nodes[col.Key] = &CollectionNode{Collection: col}
-	}
-	var top []*CollectionNode
-	for _, col := range all {
-		n := nodes[col.Key]
-		if parent, ok := nodes[string(col.Data.ParentCollection)]; ok {
-			parent.Children = append(parent.Children, n)
-		} else if col.Data.ParentCollection == "" {
-			top = append(top, n)
+		if _, dup := nodes[col.Key]; !dup {
+			nodes[col.Key] = &CollectionNode{Collection: col}
 		}
 	}
-	for _, n := range nodes {
-		sortNodes(n.Children)
+	var top []*CollectionNode
+	kids := map[string][]*CollectionNode{}
+	for key, n := range nodes {
+		switch parent := string(n.Data.ParentCollection); {
+		case parent == "":
+			top = append(top, n)
+		case parent != key && nodes[parent] != nil:
+			kids[parent] = append(kids[parent], n)
+		}
 	}
 	sortNodes(top)
+
+	linked := map[string]bool{}
+	var link func(n *CollectionNode)
+	link = func(n *CollectionNode) {
+		linked[n.Key] = true
+		sortNodes(kids[n.Key])
+		for _, k := range kids[n.Key] {
+			if !linked[k.Key] {
+				n.Children = append(n.Children, k)
+				link(k)
+			}
+		}
+	}
 	if root == "" {
+		for _, n := range top {
+			link(n)
+		}
 		return top, nil
 	}
 	r, ok := nodes[root]
 	if !ok {
 		return nil, fmt.Errorf("%w: collection %q", ErrNotFound, root)
 	}
+	link(r)
 	return r.Children, nil
 }
 

@@ -444,3 +444,16 @@ func (f *fakeLibrary) linkedAttachment(key, parent, filename string) map[string]
 	f.itemJSON[key] = attJSON(key, parent, filename, "linked_file", "never fetched")
 	return f.itemJSON[key]
 }
+
+func TestExportTargetsVisitEachCollectionOnce(t *testing.T) {
+	a := &CollectionNode{Collection: Collection{Key: "AAAA0001", Data: CollectionData{Name: "A"}}}
+	b := &CollectionNode{Collection: Collection{Key: "BBBB0002", Data: CollectionData{Name: "B"}}}
+	a.Children = []*CollectionNode{b, a}
+	b.Children = []*CollectionNode{a, b}
+
+	got := exportTargets(a, "out")
+	want := []exportTarget{{"AAAA0001", filepath.Join("out", "A")}, {"BBBB0002", filepath.Join("out", "A", "B")}}
+	if !slices.Equal(got, want) {
+		t.Fatalf("targets %v, want %v", got, want)
+	}
+}

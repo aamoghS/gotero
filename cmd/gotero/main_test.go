@@ -188,3 +188,17 @@ func TestCommandsAgainstTheLocalAPI(t *testing.T) {
 		t.Fatalf("upload in local mode: %d %q", code, errs)
 	}
 }
+
+func TestPrintTreeStopsOnCycles(t *testing.T) {
+	a := &gotero.CollectionNode{}
+	b := &gotero.CollectionNode{}
+	a.Data.Name, b.Data.Name = "A", "B"
+	a.Children = []*gotero.CollectionNode{b, a}
+	b.Children = []*gotero.CollectionNode{a}
+
+	var out bytes.Buffer
+	printTree(&out, []*gotero.CollectionNode{a}, 0)
+	if got := strings.Count(out.String(), "\n"); got != 2 {
+		t.Fatalf("printed %d lines, want one per collection:\n%s", got, out.String())
+	}
+}

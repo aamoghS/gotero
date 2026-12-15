@@ -59,10 +59,19 @@ func collectionsCmd(ctx context.Context, g *globals, args []string, out io.Write
 }
 
 func printTree(out io.Writer, nodes []*gotero.CollectionNode, depth int) {
-	for _, n := range nodes {
-		fmt.Fprintf(out, "%s%s  %s  (%d items)\n", strings.Repeat("  ", depth), n.Data.Name, n.Key, n.Meta.NumItems)
-		printTree(out, n.Children, depth+1)
+	seen := map[*gotero.CollectionNode]bool{}
+	var walk func(nodes []*gotero.CollectionNode, depth int)
+	walk = func(nodes []*gotero.CollectionNode, depth int) {
+		for _, n := range nodes {
+			if seen[n] {
+				continue
+			}
+			seen[n] = true
+			fmt.Fprintf(out, "%s%s  %s  (%d items)\n", strings.Repeat("  ", depth), n.Data.Name, n.Key, n.Meta.NumItems)
+			walk(n.Children, depth+1)
+		}
 	}
+	walk(nodes, depth)
 }
 
 func itemsCmd(ctx context.Context, g *globals, args []string, out io.Writer) error {

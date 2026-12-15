@@ -350,3 +350,55 @@ func TestSchemaEndpointsHaveNoLibraryPrefix(t *testing.T) {
 		t.Fatalf("requests %v, want %v", seen, want)
 	}
 }
+
+func renderTree(ns []*CollectionNode, depth int) []string {
+	var out []string
+	for _, n := range ns {
+		out = append(out, strings.Repeat("-", depth)+n.Data.Name)
+		out = append(out, renderTree(n.Children, depth+1)...)
+	}
+	return out
+}
+
+func TestAllCollectionsSurvivesSelfParentAndDuplicateKeys(t *testing.T) {
+	env := newEnv(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		self := collectionJSON("TTTT2222", "Papers", "TTTT2222")
+		self["version"] = 2
+		writeJSON(w, 200, []any{
+			collectionJSON("TTTT2222", "Papers", ""),
+			self,
+			collectionJSON("CHILD001", "Child", "TTTT2222"),
+		})
+	}))
+	tree, err := env.AllCollections(t.Context(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := renderTree(tree, 0); !slices.Equal(got, []string{"Papers", "-Child"}) {
+		t.Fatalf("tree %v, want Papers with its one child and no cycle", got)
+	}
+}
+
+func TestAllCollectionsBreaksParentCycles(t *testing.T) {
+	env := newEnv(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, 200, []any{
+			collectionJSON("AAAA0001", "A", "BBBB0002"),
+			collectionJSON("BBBB0002", "B", "AAAA0001"),
+			collectionJSON("ROOT0001", "Root", ""),
+		})
+	}))
+	tree, err := env.AllCollections(t.Context(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := renderTree(tree, 0); !slices.Equal(got, []string{"Root"}) {
+		t.Fatalf("tree %v; collections that only parent each other are unreachable", got)
+	}
+	sub, err := env.AllCollections(t.Context(), "AAAA0001")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := renderTree(sub, 0); !slices.Equal(got, []string{"B"}) {
+		t.Fatalf("subtree of a cycle member %v, want a finite tree", got)
+	}
+}

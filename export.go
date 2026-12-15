@@ -141,6 +141,30 @@ type exportJob struct {
 	item Item
 }
 
+// exportTarget is one collection and the folder it is exported into.
+type exportTarget struct{ key, dir string }
+
+// exportTargets lists n and every collection below it with its folder under
+// parent. Each node is visited once, so a malformed tree cannot recurse forever.
+func exportTargets(n *CollectionNode, parent string) []exportTarget {
+	var out []exportTarget
+	seen := map[*CollectionNode]bool{}
+	var walk func(n *CollectionNode, parent string)
+	walk = func(n *CollectionNode, parent string) {
+		if seen[n] {
+			return
+		}
+		seen[n] = true
+		dir := filepath.Join(parent, sanitizeDirName(n.Data.Name))
+		out = append(out, exportTarget{n.Key, dir})
+		for _, child := range n.Children {
+			walk(child, dir)
+		}
+	}
+	walk(n, parent)
+	return out
+}
+
 // ExportCollection downloads every stored PDF in the top-level collection
 // called name into outDir, mirroring its subcollections as folders. Failures
 // of single items are reported in ExportReport and do not stop the export;
@@ -156,17 +180,7 @@ func (c *Client) ExportCollection(ctx context.Context, name, outDir string, opts
 		return ExportReport{}, fmt.Errorf("%w: top-level collection %q", ErrNotFound, name)
 	}
 
-	type target struct{ key, dir string }
-	var targets []target
-	var walk func(n *CollectionNode, parent string)
-	walk = func(n *CollectionNode, parent string) {
-		dir := filepath.Join(parent, sanitizeDirName(n.Data.Name))
-		targets = append(targets, target{n.Key, dir})
-		for _, child := range n.Children {
-			walk(child, dir)
-		}
-	}
-	walk(roots[i], outDir)
+	targets := exportTargets(roots[i], outDir)
 	for _, t := range targets {
 		if err := os.MkdirAll(t.dir, 0o755); err != nil {
 			return ExportReport{}, err
