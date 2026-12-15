@@ -1,14 +1,19 @@
 package gotero
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 // pagedServer serves n items as {"key":"K0",...} with Zotero-style paging.
@@ -287,5 +292,184 @@ func TestAllFetchesPagesInParallelButBoundsTheWindow(t *testing.T) {
 	}
 	if n := len(srv.startsSeen()); n > 1+3+1 {
 		t.Fatalf("server saw %d requests after an immediate break, want at most the first page plus the window", n)
+	}
+}
+
+// hostileServer serves n items like pagedServer but sends back whatever Total-Results
+// header and Link next URL the test chooses.
+type hostileServer struct {
+	n       int
+	total   string
+	next    func(r *http.Request, start, end int) string // Link next URL, "" for none
+	mu      sync.Mutex
+	queries []url.Values
+	keys    []string
+}
+
+func (h *hostileServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	h.mu.Lock()
+	h.queries = append(h.queries, q)
+	h.keys = append(h.keys, r.Header.Get("Zotero-API-Key"))
+	h.mu.Unlock()
+
+	limit := atoiOr(q.Get("limit"), 25)
+	start := atoiOr(q.Get("start"), 0)
+	end := min(start+limit, h.n)
+	if h.total != "" {
+		w.Header().Set("Total-Results", h.total)
+	}
+	if h.next != nil {
+		if next := h.next(r, start, end); next != "" {
+			w.Header().Set("Link", fmt.Sprintf(`<%s>; rel="next"`, next))
+		}
+	}
+	items := []map[string]any{}
+	for i := start; i < end; i++ {
+		items = append(items, map[string]any{"key": "K" + strconv.Itoa(i)})
+	}
+	writeJSON(w, 200, items)
+}
+
+func (h *hostileServer) requests() []url.Values {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return slices.Clone(h.queries)
+}
+
+func collectKeys(t *testing.T, env *testEnv, p *Params) ([]string, error) {
+	t.Helper()
+	var got []string
+	var err error
+	for it, e := range newList[Item](env.Client, env.path("items"), p).All(t.Context()) {
+		if e != nil {
+			err = e
+			break
+		}
+		got = append(got, it.Key)
+	}
+	return got, err
+}
+
+func TestPagesAreFetchedThroughTheBaseURLNotTheLinkHost(t *testing.T) {
+	other := &hostileServer{n: 6}
+	otherSrv := httptest.NewServer(other)
+	t.Cleanup(otherSrv.Close)
+
+	for _, concurrency := range []int{1, 4} {
+		t.Run(fmt.Sprintf("concurrency=%d", concurrency), func(t *testing.T) {
+			h := &hostileServer{n: 6, total: "6"}
+			h.next = func(r *http.Request, start, end int) string {
+				if end >= h.n {
+					return ""
+				}
+				return fmt.Sprintf("%s%s?start=%d&limit=2&q=evil&format=keys", otherSrv.URL, r.URL.Path, end)
+			}
+			env := newEnv(t, h, WithConcurrency(concurrency))
+
+			got, err := collectKeys(t, env, &Params{Limit: 2})
+			if err != nil || !slices.Equal(got, []string{"K0", "K1", "K2", "K3", "K4", "K5"}) {
+				t.Fatalf("items %v, err %v", got, err)
+			}
+			if n := len(other.requests()); n != 0 {
+				t.Fatalf("the host named by the Link header received %d requests", n)
+			}
+			h.mu.Lock()
+			defer h.mu.Unlock()
+			for i, q := range h.queries {
+				if q.Get("q") != "" || q.Get("format") != "" {
+					t.Errorf("request %d forwarded parameters from the Link header: %v", i, q)
+				}
+				if h.keys[i] != testKey {
+					t.Errorf("request %d carried key %q, want the client's key", i, h.keys[i])
+				}
+			}
+		})
+	}
+}
+
+func TestPaginationSurvivesAnOverflowingTotal(t *testing.T) {
+	h := &hostileServer{n: 3, total: strconv.Itoa(math.MaxInt)}
+	h.next = func(r *http.Request, start, end int) string {
+		if start == 0 {
+			return fmt.Sprintf("http://x%s?start=%d&limit=10", r.URL.Path, math.MaxInt-5)
+		}
+		return ""
+	}
+	env := newEnv(t, h, WithConcurrency(4))
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+
+	done := make(chan error, 1)
+	go func() {
+		for _, err := range newList[Item](env.Client, env.path("items"), &Params{Limit: 10}).All(ctx) {
+			if err != nil {
+				done <- err
+				return
+			}
+		}
+		done <- nil
+	}()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("pagination did not finish with a Total-Results of MaxInt")
+	}
+	if n := len(h.requests()); n > 3 {
+		t.Fatalf("server saw %d requests", n)
+	}
+}
+
+func TestPaginationRefusesAbsurdPageCounts(t *testing.T) {
+	h := &hostileServer{n: 3, total: "10000000"}
+	h.next = func(r *http.Request, start, end int) string {
+		return fmt.Sprintf("http://x%s?start=1&limit=1", r.URL.Path)
+	}
+	env := newEnv(t, h, WithConcurrency(4))
+	got, err := collectKeys(t, env, &Params{Limit: 1})
+	if err == nil || !strings.Contains(err.Error(), "pages") {
+		t.Fatalf("err = %v, want a page limit error", err)
+	}
+	if !slices.Equal(got, []string{"K0"}) {
+		t.Fatalf("items %v, want only the first page before the error", got)
+	}
+	if len(h.requests()) != 1 {
+		t.Fatalf("server saw %d requests; the page count must be checked before fetching", len(h.requests()))
+	}
+}
+
+func TestSequentialPaginationStopsWhenStartDoesNotAdvance(t *testing.T) {
+	h := &hostileServer{n: 9}
+	h.next = func(r *http.Request, start, end int) string {
+		return fmt.Sprintf("http://x%s?start=3&limit=3", r.URL.Path)
+	}
+	env := newEnv(t, h, WithConcurrency(1))
+	got, err := collectKeys(t, env, &Params{Limit: 3})
+	if err == nil || !strings.Contains(err.Error(), "advance") {
+		t.Fatalf("err = %v, want an error about a next link that does not advance", err)
+	}
+	if !slices.Equal(got, []string{"K0", "K1", "K2", "K3", "K4", "K5"}) || len(h.requests()) != 2 {
+		t.Fatalf("items %v after %d requests, want two pages", got, len(h.requests()))
+	}
+}
+
+func TestParallelPaginationContinuesPastAStaleTotal(t *testing.T) {
+	h := &hostileServer{n: 7, total: "4"}
+	h.next = func(r *http.Request, start, end int) string {
+		if end >= h.n {
+			return ""
+		}
+		return fmt.Sprintf("http://x%s?start=%d&limit=2", r.URL.Path, end)
+	}
+	env := newEnv(t, h, WithConcurrency(4))
+	got, err := collectKeys(t, env, &Params{Limit: 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"K0", "K1", "K2", "K3", "K4", "K5", "K6"}; !slices.Equal(got, want) {
+		t.Fatalf("items %v, want %v: the library grew past the first Total-Results", got, want)
 	}
 }

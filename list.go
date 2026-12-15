@@ -12,7 +12,12 @@ import (
 	"sync"
 )
 
-const allPagesLimit = 100
+const (
+	allPagesLimit = 100
+	// maxPages bounds how many pages one listing may fetch, whatever the server
+	// reports.
+	maxPages = 100000
+)
 
 // List is a lazy query against one list endpoint. Nothing is requested until
 // Page, All, Collect, Total or Format is called.
@@ -53,9 +58,11 @@ func (l List[T]) Page(ctx context.Context) (Page[T], error) {
 	return Page[T]{Items: items, TotalResults: raw.TotalResults, LastModifiedVersion: raw.LastModifiedVersion, Next: raw.Next}, nil
 }
 
-// All yields every item, following rel="next" links one page at a time. A
-// request failure is yielded as the final element. Limit defaults to 100 per
-// page.
+// All yields every item in order. It fetches the first page, then the rest in
+// parallel (up to the client's concurrency, see WithConcurrency) when the
+// server reports a total, and follows rel="next" links one page at a time
+// otherwise. A request failure is yielded as the final element. Limit defaults
+// to 100 per page.
 func (l List[T]) All(ctx context.Context) iter.Seq2[T, error] {
 	return func(yield func(T, error) bool) {
 		var zero T
@@ -171,65 +178,120 @@ func (c *Client) fetchRaw(ctx context.Context, r request) (rawPage, error) {
 	return rawPage{meta: resp.meta, body: b}, err
 }
 
-// pages yields the raw pages of a list endpoint in order. After the first
-// page it fetches the rest in parallel when the server reports a total,
-// and otherwise follows rel="next" one page at a time.
+// pages yields the raw pages of a list endpoint in order. After the first page
+// it fetches the rest in parallel when the server reports a total, and
+// follows rel="next" one page at a time for anything the plan missed, such as
+// pages added while the listing ran. Only the start and limit of a next link
+// are used: every page is requested from the client's own base URL with the
+// caller's own parameters, so the link cannot redirect requests, add
+// parameters, or bypass the key, retries and throttling.
 func (c *Client) pages(ctx context.Context, path string, q url.Values) iter.Seq2[rawPage, error] {
 	return func(yield func(rawPage, error) bool) {
-		first, err := c.fetchRaw(ctx, request{method: http.MethodGet, path: path, query: q})
+		last, err := c.fetchRaw(ctx, request{method: http.MethodGet, path: path, query: q})
 		if err != nil {
 			yield(rawPage{}, err)
 			return
 		}
-		if !yield(first, nil) || first.Next == "" {
+		if !yield(last, nil) {
 			return
 		}
-		if urls := c.remainingPageURLs(first, q); c.concurrency > 1 && len(urls) > 0 {
-			for page, err := range c.fetchOrdered(ctx, urls) {
-				if !yield(page, err) || err != nil {
-					return
-				}
+		cur, fetched := atoiOr(q.Get("start"), 0), 1
+
+		if last.Next != "" && c.concurrency > 1 && last.TotalResults >= 0 {
+			starts, step, err := plannedStarts(last, cur)
+			if err != nil {
+				yield(rawPage{}, err)
+				return
 			}
-			return
+			if len(starts) > 0 {
+				fetch := func(ctx context.Context, i int) (rawPage, error) {
+					return c.fetchRaw(ctx, request{method: http.MethodGet, path: path, query: pageQuery(q, starts[i], step)})
+				}
+				for page, err := range fetchOrdered(ctx, c.concurrency, len(starts), fetch) {
+					if !yield(page, err) || err != nil {
+						return
+					}
+					last = page
+				}
+				cur, fetched = starts[len(starts)-1], fetched+len(starts)
+			}
 		}
-		visited := map[string]bool{}
-		for next := first.Next; next != "" && !visited[next]; {
-			visited[next] = true
-			page, err := c.fetchRaw(ctx, request{method: http.MethodGet, rawURL: next})
+
+		for last.Next != "" {
+			start, limit, err := nextOffsets(last.Next)
+			if err == nil && start <= cur {
+				err = fmt.Errorf("zotero: next link does not advance past start=%d", cur)
+			}
+			if err == nil && fetched >= maxPages {
+				err = errTooManyPages
+			}
+			if err != nil {
+				yield(rawPage{}, err)
+				return
+			}
+			page, err := c.fetchRaw(ctx, request{method: http.MethodGet, path: path, query: pageQuery(q, start, limit)})
 			if !yield(page, err) || err != nil {
 				return
 			}
-			next = page.Next
+			last, cur, fetched = page, start, fetched+1
 		}
 	}
 }
 
-// remainingPageURLs derives every page after the first from its rel="next"
-// link by stepping start. It returns nil when the link or total is unusable.
-func (c *Client) remainingPageURLs(first rawPage, q url.Values) []string {
-	next, err := url.Parse(first.Next)
-	if err != nil || first.TotalResults < 0 {
-		return nil
+var errTooManyPages = fmt.Errorf("zotero: listing needs more than %d pages", maxPages)
+
+// pageQuery returns q with the given start and, when positive, limit.
+func pageQuery(q url.Values, start, limit int) url.Values {
+	out := maps.Clone(q)
+	out.Set("start", strconv.Itoa(start))
+	if limit > 0 {
+		out.Set("limit", strconv.Itoa(limit))
 	}
-	nq := next.Query()
-	start, err := strconv.Atoi(nq.Get("start"))
+	return out
+}
+
+// nextOffsets reads the start and limit of a rel="next" URL. A missing limit
+// is returned as 0.
+func nextOffsets(next string) (start, limit int, err error) {
+	u, err := url.Parse(next)
 	if err != nil {
-		return nil
+		return 0, 0, fmt.Errorf("zotero: unusable next link: %w", err)
 	}
-	step, err := strconv.Atoi(nq.Get("limit"))
+	q := u.Query()
+	if start, err = strconv.Atoi(q.Get("start")); err != nil || start < 0 {
+		return 0, 0, fmt.Errorf("zotero: next link has no usable start")
+	}
+	if limit = atoiOr(q.Get("limit"), 0); limit < 0 {
+		limit = 0
+	}
+	return start, limit, nil
+}
+
+// plannedStarts lists the start offsets of every page after first, which was
+// fetched at offset cur, by stepping the offsets its next link announces up to
+// the reported total. It never sizes the plan beyond maxPages, whatever the
+// server claims.
+func plannedStarts(first rawPage, cur int) (starts []int, step int, err error) {
+	next, limit, err := nextOffsets(first.Next)
 	if err != nil {
-		step = start - atoiOr(q.Get("start"), 0)
+		return nil, 0, err
 	}
-	if step <= 0 {
-		return nil
+	step = limit
+	if step == 0 {
+		step = next - cur
 	}
-	var urls []string
-	for ; start < first.TotalResults; start += step {
-		nq.Set("start", strconv.Itoa(start))
-		next.RawQuery = nq.Encode()
-		urls = append(urls, next.String())
+	if step <= 0 || next >= first.TotalResults {
+		return nil, 0, nil
 	}
-	return urls
+	count := (first.TotalResults-next-1)/step + 1
+	if count >= maxPages {
+		return nil, 0, errTooManyPages
+	}
+	starts = make([]int, count)
+	for i := range starts {
+		starts[i] = next + i*step
+	}
+	return starts, step, nil
 }
 
 func atoiOr(s string, def int) int {
@@ -239,9 +301,9 @@ func atoiOr(s string, def int) int {
 	return def
 }
 
-// fetchOrdered fetches urls with up to c.concurrency requests in flight or
-// buffered, and yields the pages in url order.
-func (c *Client) fetchOrdered(ctx context.Context, urls []string) iter.Seq2[rawPage, error] {
+// fetchOrdered runs fetch for indexes 0..n-1 with up to concurrency requests
+// in flight or buffered, and yields the pages in index order.
+func fetchOrdered(ctx context.Context, concurrency, n int, fetch func(ctx context.Context, i int) (rawPage, error)) iter.Seq2[rawPage, error] {
 	type result struct {
 		page rawPage
 		err  error
@@ -252,23 +314,23 @@ func (c *Client) fetchOrdered(ctx context.Context, urls []string) iter.Seq2[rawP
 		defer wg.Wait()
 		defer cancel()
 
-		results := make([]chan result, len(urls))
+		results := make([]chan result, n)
 		for i := range results {
 			results[i] = make(chan result, 1)
 		}
-		window := make(chan struct{}, c.concurrency)
+		window := make(chan struct{}, concurrency)
 		jobs := make(chan int)
-		for range min(c.concurrency, len(urls)) {
+		for range min(concurrency, n) {
 			wg.Go(func() {
 				for i := range jobs {
-					page, err := c.fetchRaw(ctx, request{method: http.MethodGet, rawURL: urls[i]})
+					page, err := fetch(ctx, i)
 					results[i] <- result{page, err}
 				}
 			})
 		}
 		wg.Go(func() {
 			defer close(jobs)
-			for i := range urls {
+			for i := range n {
 				select {
 				case window <- struct{}{}:
 				case <-ctx.Done():
@@ -282,7 +344,7 @@ func (c *Client) fetchOrdered(ctx context.Context, urls []string) iter.Seq2[rawP
 			}
 		})
 
-		for i := range urls {
+		for i := range n {
 			select {
 			case r := <-results[i]:
 				<-window
