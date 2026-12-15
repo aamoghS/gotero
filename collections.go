@@ -1,0 +1,96 @@
+package gotero
+
+import (
+	"cmp"
+	"context"
+	"fmt"
+	"slices"
+	"strings"
+)
+
+// Collections lists every collection in the library.
+func (c *Client) Collections(p *Params) List[Collection] {
+	return listAt[Collection](c, p, "collections")
+}
+
+// CollectionsTop lists top-level collections.
+func (c *Client) CollectionsTop(p *Params) List[Collection] {
+	return listAt[Collection](c, p, "collections", "top")
+}
+
+// CollectionsSub lists the direct subcollections of a collection.
+func (c *Client) CollectionsSub(key string, p *Params) List[Collection] {
+	return listAt[Collection](c, p, "collections", key, "collections")
+}
+
+// Collection fetches one collection by key.
+func (c *Client) Collection(ctx context.Context, key string) (Collection, error) {
+	var col Collection
+	_, err := c.getJSON(ctx, c.path("collections", key), nil, &col)
+	return col, err
+}
+
+// CollectionVersions maps collection keys to their versions.
+func (c *Client) CollectionVersions(ctx context.Context, p *Params) (map[string]int, error) {
+	return c.versions(ctx, c.path("collections"), versionQuery(p))
+}
+
+// AllCollections returns the collection tree below root with siblings sorted
+// by name. An empty root means the whole library. It reads every collection
+// in one paginated listing and builds the tree locally. The first entry for a
+// key wins, and collections that are their own ancestor are left out, so the
+// result is always finite.
+func (c *Client) AllCollections(ctx context.Context, root string) ([]*CollectionNode, error) {
+	all, err := c.Collections(nil).Collect(ctx)
+	if err != nil {
+		return nil, err
+	}
+	nodes := make(map[string]*CollectionNode, len(all))
+	for _, col := range all {
+		if _, dup := nodes[col.Key]; !dup {
+			nodes[col.Key] = &CollectionNode{Collection: col}
+		}
+	}
+	var top []*CollectionNode
+	kids := map[string][]*CollectionNode{}
+	for key, n := range nodes {
+		switch parent := string(n.Data.ParentCollection); {
+		case parent == "":
+			top = append(top, n)
+		case parent != key && nodes[parent] != nil:
+			kids[parent] = append(kids[parent], n)
+		}
+	}
+	sortNodes(top)
+
+	linked := map[string]bool{}
+	var link func(n *CollectionNode)
+	link = func(n *CollectionNode) {
+		linked[n.Key] = true
+		sortNodes(kids[n.Key])
+		for _, k := range kids[n.Key] {
+			if !linked[k.Key] {
+				n.Children = append(n.Children, k)
+				link(k)
+			}
+		}
+	}
+	if root == "" {
+		for _, n := range top {
+			link(n)
+		}
+		return top, nil
+	}
+	r, ok := nodes[root]
+	if !ok {
+		return nil, fmt.Errorf("%w: collection %q", ErrNotFound, root)
+	}
+	link(r)
+	return r.Children, nil
+}
+
+func sortNodes(ns []*CollectionNode) {
+	slices.SortStableFunc(ns, func(a, b *CollectionNode) int {
+		return cmp.Compare(strings.ToLower(a.Data.Name), strings.ToLower(b.Data.Name))
+	})
+}
