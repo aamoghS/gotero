@@ -368,6 +368,29 @@ func (c *Client) CreateSearches(ctx context.Context, searches []SearchData, opts
 	return c.writeObjects(ctx, c.path("searches"), objs, writeVersion(opts), true)
 }
 
+// UpdateSearches updates saved searches, 50 per request. Each search's own
+// Version guards against overwriting a newer edit. Name and Conditions are
+// always sent, so pass a search as you read it. An entry with no key is
+// created, without the write token CreateSearches adds; use CreateSearches for
+// new searches.
+func (c *Client) UpdateSearches(ctx context.Context, searches []Search, opts ...WriteOption) (WriteResult, error) {
+	datas := make([]SearchData, len(searches))
+	for i, s := range searches {
+		datas[i] = s.Data
+		if datas[i].Key == "" {
+			datas[i].Key = s.Key
+		}
+		if datas[i].Version == 0 {
+			datas[i].Version = s.Version
+		}
+	}
+	objs, err := marshalAll(datas)
+	if err != nil {
+		return WriteResult{}, err
+	}
+	return c.writeObjects(ctx, c.path("searches"), objs, writeVersion(opts), false)
+}
+
 // DeleteSearches deletes saved searches by key. See DeleteItems.
 func (c *Client) DeleteSearches(ctx context.Context, keys []string, opts ...WriteOption) (int, error) {
 	return c.deleteKeys(ctx, c.path("searches"), "searchKey", ",", keys, writeVersion(opts))
