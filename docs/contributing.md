@@ -1,3 +1,6 @@
+---
+---
+
 # Contributing
 
 Report bugs and ask for features on the [issue tracker](https://github.com/aamoghS/gotero/issues).
@@ -45,7 +48,7 @@ go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
 
 ## Edit the documentation
 
-GitHub Pages builds the pages in `docs`. Link between pages with relative `.md` links. Do not put two opening braces, or an opening brace and a percent sign, next to each other. Jekyll reads them as template tags, even inside code blocks.
+GitHub Pages builds the pages in `docs`. Link between pages with relative `.md` links. Keep the empty front matter at the top of this file: Jekyll skips a file named `contributing.md` without it. Do not put two opening braces, or an opening brace and a percent sign, next to each other. Jekyll reads them as template tags, even inside code blocks.
 
 ## Releasing
 
