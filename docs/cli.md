@@ -57,7 +57,11 @@ A flag overrides the matching environment variable. These rules choose the libra
 
 Typing `-local-key` turns local mode on. The variable `ZOTERO_LOCAL_KEY` does not, so add `-local` when you use it.
 
-The key never appears in logs or help output. A key that you give with `-api-key` or `-local-key` lands in your shell history, so prefer the environment variables.
+The key never appears in logs or help output. A key that you give with `-api-key` or `-local-key` lands in your shell history and in the process list, so prefer the environment variables. A key typed into an `export` line lands in the history too. In Bash, this reads the key without storing it there:
+
+```bash
+read -rs ZOTERO_API_KEY && export ZOTERO_API_KEY
+```
 
 ## Commands
 

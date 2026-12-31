@@ -62,7 +62,7 @@ Multi-object writes report rejected objects in the `WriteResult`, not as an `API
 - The client waits out a `Backoff` header before it sends any further request to the API host.
 - The client retries 429 and 503 responses after the time in `Retry-After`. It retries up to 3 times, or the number you set with `WithMaxRetries`.
 - Without `Retry-After`, the wait starts at 1 second, doubles each time, and stops at 30 seconds.
-- A server can make the client wait for one hour at most.
+- One response can make the client wait for one hour at most. Each retry can wait again, so pass a context with a deadline to limit the whole call.
 - All goroutines that share a `Client` share this state.
 - A cancelled context ends a wait.
 - The client does not retry `AuthorizeLocal`, or a request to the storage host.
@@ -73,7 +73,7 @@ Multi-object writes report rejected objects in the `WriteResult`, not as an `API
 - In local mode, the client never sends the zotero.org key. It sends the local key on writes only. See [key rules](local-api.md#key-rules).
 - Printing a `Client` with `fmt` or `slog` does not show the key.
 - Logs and errors show `REDACTED` instead of a key in a `/keys/` path. A key that you pass to `KeyInfo` is never logged.
-- Uploads refuse a storage URL that is not `https`, unless the client itself uses plain `http`.
+- Uploads refuse a storage URL from Zotero that is not `https`, unless the client itself uses plain `http`.
 
 `LocalKey.Key` and `KeyInfo.Key` are plain strings. Do not log those values.
 

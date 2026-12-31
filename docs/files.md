@@ -34,7 +34,7 @@ fmt.Println(path)
 - The name comes from the file name or title of the item, made safe for the file system. A PDF always ends in `.pdf`.
 - `Dump` never overwrites a different file that is already there. It picks a name with a suffix such as ` (2)`.
 - If a file with the same checksum is already there, `Dump` downloads nothing and returns that path.
-- A second `Dump` of the same attachment replaces its own earlier file. The `.gotero.json` file in the folder records which file belongs to which attachment.
+- A second `Dump` of the same attachment replaces its own earlier file. The `.gotero.json` file in the folder records which file belongs to which attachment. Changes you made to that file, such as PDF annotations, are lost.
 - Only attachments with a stored file work. Others fail with `gotero.ErrNoStoredFile`.
 
 The client compares checksums for PDFs and `imported_file` attachments. Zotero zips web page snapshots, so their checksum does not describe the downloaded file.
@@ -65,7 +65,7 @@ Each file appears in one list of the `UploadResult`.
 
 Each call creates new attachment items, including for files that it reports as `Unchanged`. A failure with a non-empty `Key` leaves an attachment item without a file in the library. The call returns an error only when it could not attempt anything, such as in read-only local mode.
 
-The client refuses to send a file to a storage URL that is not `https`, unless the client itself uses plain `http`.
+The client refuses to send a file when the storage URL that Zotero returns is not `https`, unless the client itself uses plain `http`. The check does not cover later redirects from the storage host.
 
 ## Export a collection
 
@@ -97,6 +97,8 @@ The client writes every file through `os.Root` on the output folder, so no name 
 ### Export again
 
 Each folder with downloaded files gets a `.gotero.json` file that records which attachment each file holds. When you export again, the client skips unchanged files. It replaces the file of an attachment that changed, instead of adding `a (2).pdf` next to it. A different attachment with the same file name still gets a suffix, unless the file on disk already has the same content.
+
+An export also replaces a file that you edited on disk. To keep annotations or other changes, copy the file out of the export folder first.
 
 ### Failures
 
