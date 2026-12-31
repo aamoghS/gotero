@@ -70,7 +70,7 @@ func (c *Client) KeyInfo(ctx context.Context, key string) (KeyInfo, error) {
 			return KeyInfo{}, errors.New("zotero: invalid API key")
 		}
 		path = "/keys/" + url.PathEscape(key)
-	case !c.apiKey.set():
+	case !c.apiKey.Set():
 		return KeyInfo{}, errors.New("zotero: no API key to inspect")
 	}
 	var ki KeyInfo

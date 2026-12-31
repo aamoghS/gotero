@@ -1,7 +1,8 @@
-package gotero
+// Package filestore writes downloaded files into an output directory without
+// overwriting unrelated files or leaving the directory.
+package filestore
 
 import (
-	"context"
 	"crypto/md5"
 	"crypto/rand"
 	"encoding/hex"
@@ -30,71 +31,18 @@ const (
 // dumps into one folder do not lose each other's entries.
 var manifestMu sync.Mutex
 
-// attachmentLocks serializes concurrent downloads of the same attachment in
-// this process, so two callers do not both treat it as new and leave a
-// duplicate file behind. The lock is per attachment key, not per directory:
-// comparing directories by path misses case-insensitive and symlinked aliases.
-var attachmentLocks keyLocks
-
-type keyLockEntry struct {
-	ch   chan struct{}
-	refs int
-}
-
-type keyLocks struct {
-	mu      sync.Mutex
-	entries map[string]*keyLockEntry
-}
-
-func (l *keyLocks) lock(ctx context.Context, key string) (func(), error) {
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	l.mu.Lock()
-	if l.entries == nil {
-		l.entries = map[string]*keyLockEntry{}
-	}
-	e, ok := l.entries[key]
-	if !ok {
-		e = &keyLockEntry{ch: make(chan struct{}, 1)}
-		l.entries[key] = e
-	}
-	e.refs++
-	l.mu.Unlock()
-
-	release := func() {
-		l.mu.Lock()
-		e.refs--
-		if e.refs == 0 {
-			delete(l.entries, key)
-		}
-		l.mu.Unlock()
-	}
-
-	select {
-	case e.ch <- struct{}{}:
-		return func() {
-			<-e.ch
-			release()
-		}, nil
-	case <-ctx.Done():
-		release()
-		return nil, ctx.Err()
-	}
-}
-
-// fileStore is an output directory that downloads are written into. Every
+// Store is an output directory that downloads are written into. Every
 // operation goes through an os.Root, so neither a ".." in a name nor a symlink
 // inside the directory can lead a write outside it.
-type fileStore struct {
+type Store struct {
 	root *os.Root
 	base string // the directory the root was opened on, used for reported paths
 
 	mu      sync.Mutex
-	folders map[string]*folder
+	folders map[string]*Folder
 }
 
-func openStore(dir string) (*fileStore, error) {
+func OpenStore(dir string) (*Store, error) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return nil, err
 	}
@@ -102,25 +50,25 @@ func openStore(dir string) (*fileStore, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &fileStore{root: root, base: dir, folders: map[string]*folder{}}, nil
+	return &Store{root: root, base: dir, folders: map[string]*Folder{}}, nil
 }
 
-func (s *fileStore) close() { _ = s.root.Close() }
+func (s *Store) Close() { _ = s.root.Close() }
 
-func (s *fileStore) mkdir(rel string) error { return s.root.MkdirAll(rel, 0o755) }
+func (s *Store) Mkdir(rel string) error { return s.root.MkdirAll(rel, 0o755) }
 
-// folder returns the state of the directory rel (relative to the store),
+// Folder returns the state of the directory rel (relative to the store),
 // creating the directory and reading its manifest on first use.
-func (s *fileStore) folder(rel string) (*folder, error) {
+func (s *Store) Folder(rel string) (*Folder, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if f, ok := s.folders[rel]; ok {
 		return f, nil
 	}
-	if err := s.mkdir(rel); err != nil {
+	if err := s.Mkdir(rel); err != nil {
 		return nil, err
 	}
-	f := &folder{
+	f := &Folder{
 		s: s, rel: rel,
 		files: readManifest(s.root, rel),
 		owner: map[string]string{}, sums: map[string]string{}, dirty: map[string]string{},
@@ -134,7 +82,7 @@ func (s *fileStore) folder(rel string) (*folder, error) {
 
 // createTemp makes an empty temp file in rel. The mode is 0o644 before the
 // umask, like any file a program creates.
-func (s *fileStore) createTemp(rel string) (*os.File, string, error) {
+func (s *Store) createTemp(rel string) (*os.File, string, error) {
 	for range 10 {
 		p := filepath.Join(rel, ".gotero-"+rand.Text()+".part")
 		f, err := s.root.OpenFile(p, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
@@ -148,7 +96,7 @@ func (s *fileStore) createTemp(rel string) (*os.File, string, error) {
 
 // sum returns the hex md5 of the file at p, or "" if it cannot be read. Zotero
 // reports attachment checksums as md5, so this is a comparison, not security.
-func (s *fileStore) sum(p string) string {
+func (s *Store) sum(p string) string {
 	f, err := s.root.Open(p)
 	if err != nil {
 		return ""
@@ -161,9 +109,9 @@ func (s *fileStore) sum(p string) string {
 	return hex.EncodeToString(h.Sum(nil))
 }
 
-// folder is one directory of a fileStore: who owns which file name in it.
-type folder struct {
-	s   *fileStore
+// Folder is one directory of a Store: who owns which file name in it.
+type Folder struct {
+	s   *Store
 	rel string
 
 	mu    sync.Mutex
@@ -173,22 +121,25 @@ type folder struct {
 	dirty map[string]string // entries this run changed, merged into the manifest on save
 }
 
-// placement says what a claimed name needs.
-type placement int
+// Dir is the path of the folder, built on the directory the store was opened on.
+func (f *Folder) Dir() string { return filepath.Join(f.s.base, f.rel) }
+
+// Placement says what a claimed name needs.
+type Placement int
 
 const (
-	placeSkip placement = iota // the file is already there with the right content
+	PlaceSkip Placement = iota // the file is already there with the right content
 	placeNew                   // a new name, reserved with an empty file
 	placeOwn                   // the attachment's own earlier file, to be replaced
 )
 
-type claimResult struct {
-	name    string
-	action  placement
-	adopted bool // an unrecorded file with the right content was adopted, so the manifest changed
+type ClaimResult struct {
+	Name    string
+	Action  Placement
+	Adopted bool // an unrecorded file with the right content was adopted, so the manifest changed
 }
 
-// claim picks the file name for the attachment key, whose preferred name is
+// Claim picks the file name for the attachment key, whose preferred name is
 // want and whose md5 is sum ("" when unknown or not comparable).
 //
 // An attachment seen before gets its own file back, replaced only when the
@@ -197,7 +148,7 @@ type claimResult struct {
 // holds, and a file that already has the right content is reused instead of
 // duplicated. A new name is reserved with O_EXCL, so concurrent callers, even
 // ones with separate stores, are never handed the same name.
-func (f *folder) claim(key, want, sum string) (claimResult, error) {
+func (f *Folder) Claim(key, want, sum string) (ClaimResult, error) {
 	f.mu.Lock()
 	own, ok := f.files[key]
 	f.mu.Unlock()
@@ -220,9 +171,9 @@ func (f *folder) claim(key, want, sum string) (claimResult, error) {
 			f.mu.Lock()
 			f.sums[strings.ToLower(own)] = sum
 			f.mu.Unlock()
-			return claimResult{name: own, action: placeSkip}, nil
+			return ClaimResult{Name: own, Action: PlaceSkip}, nil
 		}
-		return claimResult{name: own, action: placeOwn}, nil
+		return ClaimResult{Name: own, Action: placeOwn}, nil
 	}
 
 	f.mu.Lock()
@@ -242,7 +193,7 @@ func (f *folder) claim(key, want, sum string) (claimResult, error) {
 				have = f.s.sum(p)
 			}
 			if sum != "" && have == sum {
-				return claimResult{name: cand, action: placeSkip}, nil
+				return ClaimResult{Name: cand, Action: PlaceSkip}, nil
 			}
 			continue
 		}
@@ -250,35 +201,35 @@ func (f *folder) claim(key, want, sum string) (claimResult, error) {
 		if err == nil {
 			if sum != "" && f.s.sum(p) == sum {
 				f.record(key, cand, sum)
-				return claimResult{name: cand, action: placeSkip, adopted: true}, nil
+				return ClaimResult{Name: cand, Action: PlaceSkip, Adopted: true}, nil
 			}
 			continue
 		}
 		if !errors.Is(err, fs.ErrNotExist) {
-			return claimResult{}, err
+			return ClaimResult{}, err
 		}
 		placeholder, err := f.s.root.OpenFile(p, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
 		if errors.Is(err, fs.ErrExist) {
 			continue
 		}
 		if err != nil {
-			return claimResult{}, err
+			return ClaimResult{}, err
 		}
 		placeholder.Close()
 		f.owner[lower], f.sums[lower] = key, sum
-		return claimResult{name: cand, action: placeNew}, nil
+		return ClaimResult{Name: cand, Action: placeNew}, nil
 	}
 }
 
 // record notes that name holds key's file. f.mu must be held.
-func (f *folder) record(key, name, sum string) {
+func (f *Folder) record(key, name, sum string) {
 	lower := strings.ToLower(name)
 	f.files[key], f.owner[lower], f.sums[lower], f.dirty[key] = name, key, sum, name
 }
 
-// release undoes a claim whose download failed. A reserved name is freed and
+// Release undoes a claim whose download failed. A reserved name is freed and
 // its empty placeholder removed; an attachment's own earlier file is left alone.
-func (f *folder) release(name string, a placement) {
+func (f *Folder) Release(name string, a Placement) {
 	if a != placeNew {
 		return
 	}
@@ -290,16 +241,16 @@ func (f *folder) release(name string, a placement) {
 	_ = f.s.root.Remove(filepath.Join(f.rel, name))
 }
 
-// commit records a finished download in the manifest.
-func (f *folder) commit(key, name, sum string) error {
+// Commit records a finished download in the manifest.
+func (f *Folder) Commit(key, name, sum string) error {
 	f.mu.Lock()
 	f.record(key, name, sum)
 	f.mu.Unlock()
-	return f.save()
+	return f.Save()
 }
 
-// save merges this run's entries into the manifest on disk.
-func (f *folder) save() error {
+// Save merges this run's entries into the manifest on disk.
+func (f *Folder) Save() error {
 	f.mu.Lock()
 	changed := maps.Clone(f.dirty)
 	f.mu.Unlock()
@@ -342,7 +293,7 @@ func validManifestName(n string) bool {
 }
 
 // writeManifest replaces the manifest in rel atomically.
-func (s *fileStore) writeManifest(rel string, m map[string]string) (err error) {
+func (s *Store) writeManifest(rel string, m map[string]string) (err error) {
 	b, err := json.MarshalIndent(m, "", "  ")
 	if err != nil {
 		return err
@@ -366,17 +317,11 @@ func (s *fileStore) writeManifest(rel string, m map[string]string) (err error) {
 	return s.root.Rename(tmpPath, filepath.Join(rel, manifestName))
 }
 
-// fetchTo downloads the stored file of key into the folder as name. The bytes
-// are written to a temp file and hashed on the way; the temp file replaces the
-// final name atomically only when the transfer completed and, if wantSum is
-// set, the md5 matches. A failure leaves nothing behind.
-func (c *Client) fetchTo(ctx context.Context, f *folder, name, key, wantSum string) (err error) {
-	rc, err := c.File(ctx, key)
-	if err != nil {
-		return err
-	}
-	defer rc.Close()
-
+// WriteFile stores r in the folder as name. The bytes are written to a temp
+// file and hashed on the way; the temp file replaces the final name atomically
+// only when the transfer completed and, if wantSum is set, the md5 matches. A
+// failure leaves nothing behind.
+func (f *Folder) WriteFile(name string, r io.Reader, wantSum string) (err error) {
 	tmp, tmpPath, err := f.s.createTemp(f.rel)
 	if err != nil {
 		return err
@@ -388,7 +333,7 @@ func (c *Client) fetchTo(ctx context.Context, f *folder, name, key, wantSum stri
 		}
 	}()
 	h := md5.New()
-	if _, err = io.Copy(io.MultiWriter(tmp, h), rc); err != nil {
+	if _, err = io.Copy(io.MultiWriter(tmp, h), r); err != nil {
 		return fmt.Errorf("zotero: download %s: %w", name, err)
 	}
 	if got := hex.EncodeToString(h.Sum(nil)); wantSum != "" && got != wantSum {

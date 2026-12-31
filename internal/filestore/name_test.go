@@ -1,4 +1,4 @@
-package gotero
+package filestore
 
 import (
 	"crypto/md5"
@@ -33,14 +33,14 @@ func TestSanitizeFilenameNeverEscapesTheDirectory(t *testing.T) {
 		{"résumé.pdf", "résumé.pdf"},
 	}
 	for _, tt := range tests {
-		if got := sanitizeFilename(tt.in, "FALLBACK"); got != tt.want {
-			t.Errorf("sanitizeFilename(%q) = %q, want %q", tt.in, got, tt.want)
+		if got := SanitizeFilename(tt.in, "FALLBACK"); got != tt.want {
+			t.Errorf("SanitizeFilename(%q) = %q, want %q", tt.in, got, tt.want)
 		}
 	}
 }
 
 func TestSanitizeFilenameTruncatesOnRuneBoundaryKeepingExtension(t *testing.T) {
-	got := sanitizeFilename(strings.Repeat("é", 300)+".pdf", "F")
+	got := SanitizeFilename(strings.Repeat("é", 300)+".pdf", "F")
 	if len(got) > maxNameBytes || !strings.HasSuffix(got, ".pdf") || !utf8.ValidString(got) {
 		t.Fatalf("got %d bytes, valid=%v, suffix ok=%v", len(got), utf8.ValidString(got), strings.HasSuffix(got, ".pdf"))
 	}
@@ -56,8 +56,8 @@ func TestSanitizeDirNameKeepsCollectionNamesReadable(t *testing.T) {
 		{"", "_"},
 	}
 	for _, tt := range tests {
-		if got := sanitizeDirName(tt.in); got != tt.want {
-			t.Errorf("sanitizeDirName(%q) = %q, want %q", tt.in, got, tt.want)
+		if got := SanitizeDirName(tt.in); got != tt.want {
+			t.Errorf("SanitizeDirName(%q) = %q, want %q", tt.in, got, tt.want)
 		}
 	}
 }
@@ -77,13 +77,13 @@ func TestSanitizeSanitizesTheFallbackToo(t *testing.T) {
 		{"", "ok/../../key", "ok_.._.._key"},
 	}
 	for _, tt := range tests {
-		got := sanitizeFilename(tt.name, tt.fallback)
+		got := SanitizeFilename(tt.name, tt.fallback)
 		if got != tt.want || strings.ContainsAny(got, `/\`) {
-			t.Errorf("sanitizeFilename(%q, %q) = %q, want %q", tt.name, tt.fallback, got, tt.want)
+			t.Errorf("SanitizeFilename(%q, %q) = %q, want %q", tt.name, tt.fallback, got, tt.want)
 		}
 	}
-	if got := sanitizeDirName(""); got != "_" {
-		t.Errorf("sanitizeDirName(\"\") = %q", got)
+	if got := SanitizeDirName(""); got != "_" {
+		t.Errorf("SanitizeDirName(\"\") = %q", got)
 	}
 }
 
@@ -99,11 +99,11 @@ func TestSanitizeStripsBidiControlsAndWindowsDeviceNames(t *testing.T) {
 		{"COM⁴.pdf", "COM⁴.pdf"},
 	}
 	for _, tt := range tests {
-		if got := sanitizeFilename(tt.in, "FALLBACK"); got != tt.want {
-			t.Errorf("sanitizeFilename(%q) = %q, want %q", tt.in, got, tt.want)
+		if got := SanitizeFilename(tt.in, "FALLBACK"); got != tt.want {
+			t.Errorf("SanitizeFilename(%q) = %q, want %q", tt.in, got, tt.want)
 		}
 	}
-	if got := sanitizeDirName("Papers‮txt"); got != "Paperstxt" {
-		t.Errorf("sanitizeDirName kept a bidi control: %q", got)
+	if got := SanitizeDirName("Papers‮txt"); got != "Paperstxt" {
+		t.Errorf("SanitizeDirName kept a bidi control: %q", got)
 	}
 }

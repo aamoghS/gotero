@@ -1,5 +1,10 @@
 package gotero
 
+import (
+	"context"
+	"slices"
+)
+
 // TagEntry is a tag as listed by the tag endpoints.
 type TagEntry struct {
 	Tag   string  `json:"tag"`
@@ -24,4 +29,24 @@ func (c *Client) ItemTags(key string, p *Params) List[TagEntry] {
 // CollectionTags lists the tags used by items in a collection.
 func (c *Client) CollectionTags(key string, p *Params) List[TagEntry] {
 	return listAt[TagEntry](c, p, "collections", key, "tags")
+}
+
+// DeleteTags removes tags from every item in the library, 50 per request. See
+// DeleteItems.
+func (c *Client) DeleteTags(ctx context.Context, tags []string, opts ...WriteOption) (int, error) {
+	return c.deleteKeys(ctx, c.path("tags"), "tag", " || ", tags, writeVersion(opts))
+}
+
+// AddTags adds tags to every item, skipping tags an item already has. Items that
+// need no change are not sent and appear in no map of the WriteResult.
+func (c *Client) AddTags(ctx context.Context, items []Item, tags []string, opts ...WriteOption) (WriteResult, error) {
+	return c.patchItems(ctx, items, opts, func(it Item) (map[string]any, bool) {
+		merged := slices.Clone(it.Data.Tags)
+		for _, name := range tags {
+			if !slices.ContainsFunc(merged, func(t Tag) bool { return t.Tag == name }) {
+				merged = append(merged, Tag{Tag: name})
+			}
+		}
+		return map[string]any{"tags": merged}, len(merged) != len(it.Data.Tags)
+	})
 }
