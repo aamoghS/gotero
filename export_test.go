@@ -2,6 +2,7 @@ package gotero
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -18,6 +19,9 @@ import (
 	"testing"
 	"time"
 )
+
+// manifestName is the file the store keeps its manifest in, in each output folder.
+const manifestName = ".gotero.json"
 
 func attJSON(key, parent, filename, linkMode, content string) map[string]any {
 	data := map[string]any{
@@ -680,7 +684,7 @@ func TestConcurrentDumpsWithTheSameFilenameKeepEveryFile(t *testing.T) {
 			t.Errorf("the file for %s was overwritten", k)
 		}
 	}
-	if m := readManifest(mustOpenRoot(t, dir), "."); len(m) != 4 {
+	if m := readManifest(t, dir); len(m) != 4 {
 		t.Errorf("manifest %v lost entries of concurrent dumps", m)
 	}
 }
@@ -723,7 +727,7 @@ func TestConcurrentDumpsOfSameAttachmentDoNotDuplicateFiles(t *testing.T) {
 	if readFile(t, dir, "paper.pdf") != "same content" {
 		t.Fatal("paper.pdf has the wrong content")
 	}
-	if m := readManifest(mustOpenRoot(t, dir), "."); m["ATT00001"] != "paper.pdf" {
+	if m := readManifest(t, dir); m["ATT00001"] != "paper.pdf" {
 		t.Fatalf("manifest = %v, want ATT00001 -> paper.pdf", m)
 	}
 	if hits := lib.hits("ATT00001"); hits != 1 {
@@ -756,19 +760,25 @@ func TestConcurrentExportsOfSameAttachmentWithoutChecksumDoNotDuplicateFiles(t *
 	if got := listNames(t, papers); !slices.Equal(got, []string{manifestName, "paper.pdf"}) {
 		t.Fatalf("folder left %v, want only manifest and paper.pdf", got)
 	}
-	if m := readManifest(mustOpenRoot(t, papers), "."); m["ATT00001"] != "paper.pdf" {
+	if m := readManifest(t, papers); m["ATT00001"] != "paper.pdf" {
 		t.Fatalf("manifest = %v, want ATT00001 -> paper.pdf", m)
 	}
 }
 
-func mustOpenRoot(t *testing.T, dir string) *os.Root {
+// readManifest decodes the manifest kept in dir, failing the test on an entry
+// that is not a plain file name.
+func readManifest(t *testing.T, dir string) map[string]string {
 	t.Helper()
-	r, err := os.OpenRoot(dir)
-	if err != nil {
-		t.Fatal(err)
+	var m map[string]string
+	if err := json.Unmarshal([]byte(readFile(t, dir, manifestName)), &m); err != nil {
+		t.Fatalf("manifest in %s: %v", dir, err)
 	}
-	t.Cleanup(func() { r.Close() })
-	return r
+	for key, name := range m {
+		if name == "" || name == "." || name == ".." || name == manifestName || strings.ContainsAny(name, "/\\:\x00") {
+			t.Fatalf("manifest entry %s names %q, not a plain file name", key, name)
+		}
+	}
+	return m
 }
 
 func evilKeyServer(key, filename string) http.HandlerFunc {

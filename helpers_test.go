@@ -3,6 +3,8 @@ package gotero
 import (
 	"bytes"
 	"context"
+	"crypto/md5"
+	"encoding/hex"
 	"encoding/json"
 	"io"
 	"log/slog"
@@ -10,6 +12,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"slices"
+	"strconv"
 	"sync"
 	"testing"
 	"time"
@@ -123,4 +126,43 @@ func bodyArray(t *testing.T, r recordedRequest) []map[string]any {
 		t.Fatalf("request body is not a JSON array of objects: %s", r.Body)
 	}
 	return out
+}
+
+// sum returns the hex md5 of s, the checksum Zotero reports for a file.
+func sum(s string) string {
+	h := md5.Sum([]byte(s))
+	return hex.EncodeToString(h[:])
+}
+
+func newItems(n int) []ItemData {
+	items := make([]ItemData, n)
+	for i := range items {
+		items[i] = ItemData{ItemType: "book", Title: "Book " + strconv.Itoa(i)}
+	}
+	return items
+}
+
+func okWrite(w http.ResponseWriter, n int, version int) {
+	resp := map[string]any{"successful": map[string]any{}, "success": map[string]string{}, "unchanged": map[string]string{}, "failed": map[string]any{}}
+	for i := range n {
+		resp["success"].(map[string]string)[strconv.Itoa(i)] = "KEY" + strconv.Itoa(i)
+	}
+	w.Header().Set("Last-Modified-Version", strconv.Itoa(version))
+	writeJSON(w, 200, resp)
+}
+
+func readItem(t *testing.T, key string, version int, collections []string, tags ...string) Item {
+	t.Helper()
+	data := map[string]any{"key": key, "version": version, "itemType": "book", "collections": collections}
+	var tagList []map[string]any
+	for _, tg := range tags {
+		tagList = append(tagList, map[string]any{"tag": tg})
+	}
+	data["tags"] = tagList
+	b, _ := json.Marshal(map[string]any{"key": key, "version": version, "data": data})
+	var it Item
+	if err := json.Unmarshal(b, &it); err != nil {
+		t.Fatal(err)
+	}
+	return it
 }

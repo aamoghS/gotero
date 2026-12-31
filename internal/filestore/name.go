@@ -1,4 +1,4 @@
-package gotero
+package filestore
 
 import (
 	"path"
@@ -21,18 +21,18 @@ var windowsReserved = map[string]bool{
 	"LPT\u00b9": true, "LPT\u00b2": true, "LPT\u00b3": true,
 }
 
-// sanitizeFilename reduces a server-supplied filename to a safe base name:
+// SanitizeFilename reduces a server-supplied filename to a safe base name:
 // directory parts are dropped, characters Windows forbids are replaced, and
 // reserved or empty results become fallback-based names.
-func sanitizeFilename(name, fallback string) string {
+func SanitizeFilename(name, fallback string) string {
 	if i := strings.LastIndexAny(name, `/\`); i >= 0 {
 		name = name[i+1:]
 	}
 	return sanitizeComponent(name, fallback)
 }
 
-// sanitizeDirName makes a collection name usable as one directory level.
-func sanitizeDirName(name string) string {
+// SanitizeDirName makes a collection name usable as one directory level.
+func SanitizeDirName(name string) string {
 	return sanitizeComponent(strings.NewReplacer("/", "_", `\`, "_").Replace(name), "_")
 }
 

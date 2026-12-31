@@ -16,9 +16,17 @@ import (
 	"slices"
 	"strings"
 	"sync"
+
+	"github.com/aamoghS/gotero/v3/internal/filestore"
 )
 
 const defaultExportConcurrency = 8
+
+// attachmentLocks serializes concurrent downloads of the same attachment in
+// this process, so two callers do not both treat it as new and leave a
+// duplicate file behind. The lock is per attachment key, not per directory:
+// comparing directories by path misses case-insensitive and symlinked aliases.
+var attachmentLocks filestore.KeyLocks
 
 // File streams the stored file of an attachment item. The caller must close
 // the reader.
@@ -96,11 +104,11 @@ func (c *Client) Dump(ctx context.Context, key, dir string) (string, error) {
 	if !hasStoredFile(att.Data) {
 		return "", fmt.Errorf("%w: item %s is a %s attachment", ErrNoStoredFile, key, cmp.Or(att.Data.LinkMode, att.Data.ItemType))
 	}
-	s, err := openStore(dir)
+	s, err := filestore.OpenStore(dir)
 	if err != nil {
 		return "", err
 	}
-	defer s.close()
+	defer s.Close()
 	p, _, err := c.download(ctx, s, ".", att)
 	return p, err
 }
@@ -113,7 +121,7 @@ func hasStoredFile(d ItemData) bool {
 // or title cleaned for the filesystem, always ending in .pdf for a PDF so a
 // server cannot make an executable out of one.
 func attachmentName(att Item) string {
-	name := sanitizeFilename(cmp.Or(att.Data.Filename, att.Data.Title, att.Key), att.Key)
+	name := filestore.SanitizeFilename(cmp.Or(att.Data.Filename, att.Data.Title, att.Key), att.Key)
 	if att.Data.ContentType == "application/pdf" && !strings.EqualFold(path.Ext(name), ".pdf") {
 		name += ".pdf"
 	}
@@ -135,42 +143,53 @@ func comparableSum(d ItemData) string {
 // unused name. The bytes land in a temp file that is renamed into place only
 // once complete and checked against the server's md5, so a failure leaves
 // nothing behind. An attachment downloaded before replaces its own file.
-func (c *Client) download(ctx context.Context, s *fileStore, rel string, att Item) (p string, skipped bool, err error) {
-	f, err := s.folder(rel)
+func (c *Client) download(ctx context.Context, s *filestore.Store, rel string, att Item) (p string, skipped bool, err error) {
+	f, err := s.Folder(rel)
 	if err != nil {
 		return "", false, err
 	}
-	unlock, err := attachmentLocks.lock(ctx, att.Key)
+	unlock, err := attachmentLocks.Lock(ctx, att.Key)
 	if err != nil {
 		return "", false, err
 	}
 	defer unlock()
 	sum := comparableSum(att.Data)
-	cl, err := f.claim(att.Key, attachmentName(att), sum)
+	cl, err := f.Claim(att.Key, attachmentName(att), sum)
 	if err != nil {
 		return "", false, err
 	}
-	p = filepath.Join(s.base, rel, cl.name)
-	if cl.action == placeSkip {
-		if cl.adopted {
+	p = filepath.Join(f.Dir(), cl.Name)
+	if cl.Action == filestore.PlaceSkip {
+		if cl.Adopted {
 			c.saveManifest(f)
 		}
 		return p, true, nil
 	}
-	if err := c.fetchTo(ctx, f, cl.name, att.Key, sum); err != nil {
-		f.release(cl.name, cl.action)
+	if err := c.fetchTo(ctx, f, cl.Name, att.Key, sum); err != nil {
+		f.Release(cl.Name, cl.Action)
 		return "", false, err
 	}
-	if err := f.commit(att.Key, cl.name, sum); err != nil {
-		c.log.Warn("zotero: could not update the manifest", "folder", filepath.Join(s.base, rel), "error", err)
+	if err := f.Commit(att.Key, cl.Name, sum); err != nil {
+		c.log.Warn("zotero: could not update the manifest", "folder", f.Dir(), "error", err)
 	}
 	return p, false, nil
 }
 
-func (c *Client) saveManifest(f *folder) {
-	if err := f.save(); err != nil {
-		c.log.Warn("zotero: could not update the manifest", "folder", filepath.Join(f.s.base, f.rel), "error", err)
+func (c *Client) saveManifest(f *filestore.Folder) {
+	if err := f.Save(); err != nil {
+		c.log.Warn("zotero: could not update the manifest", "folder", f.Dir(), "error", err)
 	}
+}
+
+// fetchTo downloads the stored file of key into the folder as name. See
+// filestore.Folder.WriteFile for what a failure leaves behind.
+func (c *Client) fetchTo(ctx context.Context, f *filestore.Folder, name, key, wantSum string) error {
+	rc, err := c.File(ctx, key)
+	if err != nil {
+		return err
+	}
+	defer rc.Close()
+	return f.WriteFile(name, rc, wantSum)
 }
 
 // ExportOptions tunes ExportCollection.
@@ -206,7 +225,7 @@ type ExportReport struct {
 
 type exporter struct {
 	c  *Client
-	st *fileStore
+	st *filestore.Store
 
 	mu       sync.Mutex
 	rep      ExportReport
@@ -232,7 +251,7 @@ func exportTargets(n *CollectionNode, parent string) []exportTarget {
 			return
 		}
 		seen[n] = true
-		dir := filepath.Join(parent, sanitizeDirName(n.Data.Name))
+		dir := filepath.Join(parent, filestore.SanitizeDirName(n.Data.Name))
 		out = append(out, exportTarget{n.Key, dir})
 		for _, child := range n.Children {
 			walk(child, dir)
@@ -263,14 +282,14 @@ func (c *Client) ExportCollection(ctx context.Context, name, outDir string, opts
 		return ExportReport{}, fmt.Errorf("%w: top-level collection %q", ErrNotFound, name)
 	}
 
-	st, err := openStore(outDir)
+	st, err := filestore.OpenStore(outDir)
 	if err != nil {
 		return ExportReport{}, err
 	}
-	defer st.close()
+	defer st.Close()
 	targets := exportTargets(roots[i], "")
 	for _, t := range targets {
-		if err := st.mkdir(t.dir); err != nil {
+		if err := st.Mkdir(t.dir); err != nil {
 			return ExportReport{}, err
 		}
 	}

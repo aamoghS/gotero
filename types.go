@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strings"
 	"sync"
+
+	"github.com/aamoghS/gotero/v3/internal/jsonobj"
 )
 
 // Item is a Zotero item as returned by the API.
@@ -62,12 +64,12 @@ type ItemData struct {
 
 type plainItemData ItemData
 
-var itemKeys = sync.OnceValue(func() map[string]struct{} { return jsonKeys(reflect.TypeFor[plainItemData]()) })
+var itemKeys = sync.OnceValue(func() map[string]struct{} { return jsonobj.JSONKeys(reflect.TypeFor[plainItemData]()) })
 
 // UnmarshalJSON decodes the typed fields and keeps every other field in Fields.
 func (d *ItemData) UnmarshalJSON(b []byte) error {
 	var p plainItemData
-	extra, seen, err := decodeObject(b, &p, itemKeys())
+	extra, seen, err := jsonobj.DecodeObject(b, &p, itemKeys())
 	if err != nil {
 		return err
 	}
@@ -78,7 +80,7 @@ func (d *ItemData) UnmarshalJSON(b []byte) error {
 
 // MarshalJSON writes the typed fields and Fields as one flat object.
 func (d ItemData) MarshalJSON() ([]byte, error) {
-	return encodeObject(plainItemData(d), d.Fields, d.seen)
+	return jsonobj.EncodeObject(plainItemData(d), d.Fields, d.seen)
 }
 
 // Field returns the string value of an untyped field such as "publisher".
@@ -155,17 +157,6 @@ func withKey[V any](m map[string]V, k string, v V) map[string]V {
 	return out
 }
 
-// withSeen returns a copy of seen that also lists keys, so encodeObject writes
-// those typed fields even when they hold their zero value.
-func withSeen(seen map[string]struct{}, keys ...string) map[string]struct{} {
-	out := make(map[string]struct{}, len(seen)+len(keys))
-	maps.Copy(out, seen)
-	for _, k := range keys {
-		out[k] = struct{}{}
-	}
-	return out
-}
-
 // emptyLike returns the empty JSON value of the same kind as raw.
 func emptyLike(raw json.RawMessage) json.RawMessage {
 	if t := bytes.TrimSpace(raw); len(t) > 0 {
@@ -204,13 +195,13 @@ type CollectionData struct {
 type plainCollectionData CollectionData
 
 var collectionKeys = sync.OnceValue(func() map[string]struct{} {
-	return jsonKeys(reflect.TypeFor[plainCollectionData]())
+	return jsonobj.JSONKeys(reflect.TypeFor[plainCollectionData]())
 })
 
 // UnmarshalJSON decodes the typed fields and keeps every other field in Extra.
 func (d *CollectionData) UnmarshalJSON(b []byte) error {
 	var p plainCollectionData
-	extra, seen, err := decodeObject(b, &p, collectionKeys())
+	extra, seen, err := jsonobj.DecodeObject(b, &p, collectionKeys())
 	if err != nil {
 		return err
 	}
@@ -221,7 +212,7 @@ func (d *CollectionData) UnmarshalJSON(b []byte) error {
 
 // MarshalJSON writes the typed fields and Extra as one flat object.
 func (d CollectionData) MarshalJSON() ([]byte, error) {
-	return encodeObject(plainCollectionData(d), d.Extra, d.seen)
+	return jsonobj.EncodeObject(plainCollectionData(d), d.Extra, d.seen)
 }
 
 // CollectionNode is a collection with its subcollections.
@@ -376,99 +367,4 @@ func (f Flag) MarshalJSON() ([]byte, error) {
 		return []byte("1"), nil
 	}
 	return []byte("0"), nil
-}
-
-// jsonKeys lists the JSON object keys a struct type maps to typed fields.
-func jsonKeys(t reflect.Type) map[string]struct{} {
-	keys := map[string]struct{}{}
-	for f := range t.Fields() {
-		name, _, _ := strings.Cut(f.Tag.Get("json"), ",")
-		if f.IsExported() && name != "" && name != "-" {
-			keys[name] = struct{}{}
-		}
-	}
-	return keys
-}
-
-// decodeObject decodes the typed fields of b into typed and returns every
-// other key as raw JSON. seen lists the typed keys b actually contained with
-// a non-null value.
-func decodeObject[P any](b []byte, typed *P, known map[string]struct{}) (extra map[string]json.RawMessage, seen map[string]struct{}, err error) {
-	var raw map[string]json.RawMessage
-	if err = json.Unmarshal(b, &raw); err != nil {
-		return nil, nil, err
-	}
-	if err = json.Unmarshal(b, typed); err != nil {
-		return nil, nil, err
-	}
-	seen = map[string]struct{}{}
-	for k, v := range raw {
-		if _, ok := known[k]; !ok {
-			if extra == nil {
-				extra = map[string]json.RawMessage{}
-			}
-			extra[k] = v
-		} else if string(bytes.TrimSpace(v)) != "null" {
-			seen[k] = struct{}{}
-		}
-	}
-	return extra, seen, nil
-}
-
-// encodeObject writes typed and extra as one JSON object. Typed fields holding
-// their zero value are dropped unless seen says the source object had them. A
-// slice or map the source had and the caller set to nil is written as [] or {}
-// rather than null, which is how such a field is emptied.
-func encodeObject[P any](typed P, extra map[string]json.RawMessage, seen map[string]struct{}) ([]byte, error) {
-	b, err := json.Marshal(typed)
-	if err != nil {
-		return nil, err
-	}
-	var obj map[string]json.RawMessage
-	if err := json.Unmarshal(b, &obj); err != nil {
-		return nil, err
-	}
-	empties := emptyValues(reflect.TypeFor[P]())
-	for k, v := range obj {
-		_, kept := seen[k]
-		switch empty, isCollection := empties[k]; {
-		case kept && isCollection && string(v) == "null":
-			obj[k] = empty
-		case !kept && isZeroJSON(v):
-			delete(obj, k)
-		}
-	}
-	for k, v := range extra {
-		if _, inTyped := obj[k]; !inTyped {
-			obj[k] = v
-		}
-	}
-	return json.Marshal(obj)
-}
-
-// emptyValues maps the JSON key of each slice or map field of struct type t to
-// the empty JSON value of that kind.
-func emptyValues(t reflect.Type) map[string]json.RawMessage {
-	out := map[string]json.RawMessage{}
-	for f := range t.Fields() {
-		name, _, _ := strings.Cut(f.Tag.Get("json"), ",")
-		if !f.IsExported() || name == "" || name == "-" {
-			continue
-		}
-		switch f.Type.Kind() {
-		case reflect.Slice:
-			out[name] = json.RawMessage("[]")
-		case reflect.Map:
-			out[name] = json.RawMessage("{}")
-		}
-	}
-	return out
-}
-
-func isZeroJSON(v json.RawMessage) bool {
-	switch string(v) {
-	case `""`, "0", "false", "null":
-		return true
-	}
-	return false
 }

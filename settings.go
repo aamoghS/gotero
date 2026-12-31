@@ -1,6 +1,7 @@
 package gotero
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -98,4 +99,51 @@ func (c *Client) Setting(ctx context.Context, key string, opts ...ReadOption) (S
 	var s Setting
 	_, err := c.doJSON(ctx, request{method: http.MethodGet, path: c.path("settings", key), header: cfg.header()}, &s)
 	return s, err
+}
+
+// SetSettings creates or updates library settings in one request and returns
+// the library version afterwards. A Setting's Version is sent when it is not 0.
+// Unless IfVersion is given the current library version is fetched first,
+// because Zotero's own client always sends one. Keys must be letters, digits
+// and underscores. A Value that is empty or JSON null is refused.
+func (c *Client) SetSettings(ctx context.Context, settings map[string]Setting, opts ...WriteOption) (int, error) {
+	if err := c.checkWritable(); err != nil {
+		return 0, err
+	}
+	version := writeVersion(opts)
+	if len(settings) == 0 {
+		return version, nil
+	}
+	for key, s := range settings {
+		if err := checkSettingKey(key); err != nil {
+			return 0, err
+		}
+		if v := bytes.TrimSpace(s.Value); len(v) == 0 || string(v) == "null" {
+			return 0, fmt.Errorf("zotero: setting %q has no value", key)
+		}
+	}
+	b, err := json.Marshal(settings)
+	if err != nil {
+		return 0, err
+	}
+	if version <= 0 {
+		if version, err = c.LastModifiedVersion(ctx); err != nil {
+			return 0, err
+		}
+	}
+	m, err := c.doJSON(ctx, request{method: http.MethodPost, path: c.path("settings"), header: jsonHeader(version), body: bytesBody(b), length: int64(len(b))}, nil)
+	return m.LastModifiedVersion, err
+}
+
+// DeleteSetting deletes one setting and returns the library version
+// afterwards. The key must be letters, digits and underscores. See DeleteItems
+// for how the version is chosen.
+func (c *Client) DeleteSetting(ctx context.Context, key string, opts ...WriteOption) (int, error) {
+	if err := c.checkWritable(); err != nil {
+		return 0, err
+	}
+	if err := checkSettingKey(key); err != nil {
+		return 0, err
+	}
+	return c.deleteKeys(ctx, c.path("settings"), "settingKey", ",", []string{key}, writeVersion(opts))
 }
