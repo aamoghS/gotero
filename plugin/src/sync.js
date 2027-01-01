@@ -97,12 +97,20 @@ var GoteroSync = (core, session) => {
 			WHERE I.libraryID = ? AND I.itemTypeID NOT IN (${skipped.join(',')})
 				AND F.fieldName IN (${FIELDS.map(() => '?').join(',')})`,
 			[userLibrary().libraryID, ...FIELDS]);
-		return core.buildIndex(rows.map((r) => ({
-			itemID: r.itemID, key: r.key, field: r.field, value: r.value, trashed: r.trashed, published: r.published,
-		})));
+		const creators = await Zotero.DB.queryAsync(
+			`SELECT IC.itemID AS itemID, C.lastName AS lastName, C.fieldMode AS fieldMode
+				FROM itemCreators IC
+				JOIN creators C ON C.creatorID = IC.creatorID
+				JOIN items I ON I.itemID = IC.itemID
+				WHERE I.libraryID = ?
+				ORDER BY IC.itemID, IC.orderIndex`,
+			[userLibrary().libraryID]);
+		return core.buildIndex(
+			rows.map((r) => ({
+				itemID: r.itemID, key: r.key, field: r.field, value: r.value, trashed: r.trashed, published: r.published,
+			})),
+			creators.map((r) => ({ itemID: r.itemID, lastName: r.lastName, fieldMode: r.fieldMode })));
 	}
-
-	const creatorsOf = async (itemID) => (await Zotero.Items.getAsync(itemID)).getCreators();
 
 	function timeLimit(promise, ms) {
 		let timer;
@@ -152,15 +160,17 @@ var GoteroSync = (core, session) => {
 		const { papers, errors } = await gather(config);
 		checkStopped();
 		const index = await libraryIndex();
-		const result = { add: [], mark: [], seen: [], rejected: [], failed: 0, errors };
+		const result = { add: [], mark: [], review: [], seen: [], rejected: [], failed: 0, errors };
 		const family = core.foldName(config.family);
 
 		// Sorts one paper into the result. Returns false when it still needs to be added.
-		const sort = async (paper, item) => {
+		const sort = (paper, item) => {
 			const { action, entry } = core.decide(paper, index, data.handled);
-			if (action === 'add') return false;
-			if (action !== 'mark') result.seen.push({ paper, entry });
-			else if (paper.page && !core.familyMatches(await creatorsOf(entry.itemID), config.family)) {
+			// Only the lookup can say who wrote a paper that has a DOI.
+			if (action === 'add' || (action === 'review' && !item && paper.dois.length)) return false;
+			if (action === 'review') result.review.push({ paper: { ...paper, title: paper.title || entry.title }, entry });
+			else if (action !== 'mark') result.seen.push({ paper, entry });
+			else if (paper.page && !core.familyMatches(entry.creators, config.family)) {
 				result.rejected.push(...paper.dois);
 			}
 			else if (!result.mark.some((m) => m.entry.itemID === entry.itemID)) {
@@ -171,7 +181,7 @@ var GoteroSync = (core, session) => {
 
 		const unknown = [];
 		for (const paper of papers) {
-			if (await sort(paper)) continue;
+			if (sort(paper)) continue;
 			// Found on the page before and by someone else: do not look it up again.
 			if (paper.page && paper.dois.every((doi) => data.rejected[doi.toLowerCase()] === family)) continue;
 			unknown.push(paper);
@@ -196,8 +206,9 @@ var GoteroSync = (core, session) => {
 				...paper,
 				title: paper.title || item.title || '',
 				year: paper.year || String(Zotero.Date.strToDate(item.date ?? '').year ?? ''),
+				creators: item.creators ?? [],
 			};
-			if (await sort(known, item)) continue;
+			if (sort(known, item)) continue;
 			planned.push({ paper: known, item });
 		}
 		result.add = core.mergePreprints(planned);
@@ -228,7 +239,8 @@ var GoteroSync = (core, session) => {
 		checkStopped();
 		const { libraryID } = userLibrary();
 		const index = await libraryIndex();
-		const counts = { added: 0, marked: 0, failed: planned.failed };
+		const counts = { added: 0, marked: 0, failed: planned.failed, review: 0, fresh: [] };
+		const review = [...planned.review];
 		const family = core.foldName(config.family);
 		for (const doi of planned.rejected) store.data.rejected[doi.toLowerCase()] = family;
 		for (const { paper, entry } of planned.seen) remember(store.data, paper, entry);
@@ -243,6 +255,7 @@ var GoteroSync = (core, session) => {
 					counts.marked++;
 					remember(store.data, paper, entry);
 				}
+				else if (action === 'review') review.push({ paper, entry });
 				else if (action !== 'add') remember(store.data, paper, entry);
 				else if (json) {
 					const item = await create(json, libraryID);
@@ -255,6 +268,13 @@ var GoteroSync = (core, session) => {
 				Zotero.logError(e);
 				counts.failed++;
 			}
+		}
+		// Automatic runs mention each of these once.
+		counts.review = review.length;
+		for (const { paper } of review) {
+			const [key] = core.keysFor(paper);
+			if (!store.data.reported[key]) counts.fresh.push(paper.title);
+			store.data.reported[key] = 1;
 		}
 		await store.save();
 		return counts;

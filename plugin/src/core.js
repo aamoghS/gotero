@@ -11,7 +11,15 @@ var GoteroCore = (() => {
 	const str = (value) => (typeof value === 'string' ? value : '');
 	const isObject = (value) => !!value && typeof value === 'object' && !Array.isArray(value);
 	const list = (value) => (Array.isArray(value) ? value : []);
-	const clip = (value, max) => str(value).replace(/[\u0000-\u001f\u007f]+/g, ' ').trim().slice(0, max);
+	// Bidi controls can make remote text read as something else.
+	const BIDI = /[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g;
+	const plain = (value) => {
+		if (typeof value === 'string') return value.replace(BIDI, '');
+		if (Array.isArray(value)) return value.map(plain);
+		if (!isObject(value)) return value;
+		return Object.fromEntries(Object.entries(value).map(([key, inner]) => [key, plain(inner)]));
+	};
+	const clip = (value, max) => plain(str(value)).replace(/[\u0000-\u001f\u007f]+/g, ' ').trim().slice(0, max);
 	const httpUrl = (value) => (/^https?:\/\/[^\s]+$/i.test(str(value)) && value.length <= 2000 ? value : '');
 
 	function parseOrcidId(input) {
@@ -60,7 +68,7 @@ var GoteroCore = (() => {
 
 	function normalizeDoi(value) {
 		if (typeof value !== 'string' || value.length > 400) return null;
-		let doi = trimDoi(value.trim()
+		let doi = trimDoi(plain(value).trim()
 			.replace(/^doi\s*:\s*/i, '')
 			.replace(/^(https?:\/\/)?(dx\.)?doi\.org\//i, ''));
 		if (/^10\.48550\/arxiv\./i.test(doi)) doi = doi.replace(/v\d+$/i, '');
@@ -169,6 +177,18 @@ var GoteroCore = (() => {
 			const single = creator.fieldMode === 1 || creator.name !== undefined;
 			return single && last.endsWith(` ${wanted}`);
 		});
+	}
+
+	const familyOf = (creator) => creator?.lastName ?? creator?.name ?? '';
+
+	const firstAuthor = (creators) => plain(str(familyOf(list(creators)[0])));
+
+	// true or false when both sides name authors, null when one side does not.
+	function sameAuthors(a, b) {
+		const named = (creators) => list(creators).filter((creator) => foldName(familyOf(creator)));
+		const [x, y] = [named(a), named(b)];
+		if (!x.length || !y.length) return null;
+		return x.some((c) => familyMatches(y, familyOf(c))) || y.some((c) => familyMatches(x, familyOf(c)));
 	}
 
 	// Short titles such as "Editorial" are too common to identify a paper.
@@ -284,20 +304,22 @@ var GoteroCore = (() => {
 		const ordered = [...planned].sort((a, b) => preprintOnly(a.paper.dois) - preprintOnly(b.paper.dois));
 		for (const entry of ordered) {
 			const key = titleKey(entry.paper.title);
-			const same = key && kept.find((k) => titleKey(k.paper.title) === key && sameByTitle(k.paper, entry.paper));
+			const same = key && kept.find((k) => titleKey(k.paper.title) === key && sameByTitle(k.paper, entry.paper)
+				&& sameAuthors(k.paper.creators, entry.paper.creators) !== false);
 			if (same) absorb(same.paper, entry.paper);
 			else kept.push({ ...entry, paper: { ...entry.paper } });
 		}
 		return kept;
 	}
 
-	// rows: {itemID, key, field, value, trashed, published} for top-level regular items
-	function buildIndex(rows) {
+	// rows: {itemID, key, field, value, trashed, published} for top-level regular items.
+	// creators: {itemID, lastName, fieldMode}, in author order.
+	function buildIndex(rows, creators = []) {
 		const entries = new Map();
 		for (const row of rows) {
 			let entry = entries.get(row.itemID);
 			if (!entry) {
-				entry = { itemID: row.itemID, key: row.key, dois: [], title: '', year: '', trashed: !!row.trashed, published: !!row.published };
+				entry = { itemID: row.itemID, key: row.key, dois: [], title: '', year: '', creators: [], trashed: !!row.trashed, published: !!row.published };
 				entries.set(row.itemID, entry);
 			}
 			const value = String(row.value ?? '');
@@ -313,6 +335,10 @@ var GoteroCore = (() => {
 					if (arxiv) entry.dois.push(arxivDoi(arxiv[1]));
 				}
 			}
+		}
+
+		for (const { itemID, lastName, fieldMode } of creators) {
+			entries.get(itemID)?.creators.push({ lastName, fieldMode });
 		}
 
 		const index = { byDoi: new Map(), byTitle: new Map() };
@@ -344,19 +370,30 @@ var GoteroCore = (() => {
 	}
 
 	// present: already in My Publications. handled: the user has decided. trashed: never touched.
+	// review: the title is in the library, but nothing shows it is the same work.
 	function decide(paper, index, handled) {
-		let matches = [...new Set(paper.dois.flatMap((doi) => index.byDoi.get(doi.toLowerCase()) ?? []))];
+		const matches = [...new Set(paper.dois.flatMap((doi) => index.byDoi.get(doi.toLowerCase()) ?? []))];
+		const unproven = [];
 		if (!matches.length) {
-			matches = (index.byTitle.get(titleKey(paper.title)) ?? []).filter((entry) => sameByTitle(paper, entry));
+			// A title alone is not proof: the authors must overlap too.
+			for (const entry of index.byTitle.get(titleKey(paper.title)) ?? []) {
+				if (!sameByTitle(paper, entry)) continue;
+				const shared = sameAuthors(paper.creators, entry.creators);
+				if (shared) matches.push(entry);
+				else if (shared === null) unproven.push(entry);
+			}
 		}
 		const live = matches.filter((entry) => !entry.trashed);
-		const published = live.find((entry) => entry.published);
+		// Whatever is already public is the user's own.
+		const published = live.find((entry) => entry.published)
+			?? unproven.find((entry) => entry.published && !entry.trashed);
 		if (published) return { action: 'present', entry: published };
-		if (wasHandled(paper, handled) || live.some((entry) => Object.hasOwn(handled, `item:${entry.key}`))) {
+		if (wasHandled(paper, handled) || [...live, ...unproven].some((entry) => Object.hasOwn(handled, `item:${entry.key}`))) {
 			return { action: 'handled' };
 		}
 		if (live.length) return { action: 'mark', entry: live[0] };
 		if (matches.length) return { action: 'trashed', entry: matches[0] };
+		if (unproven.length) return { action: 'review', entry: unproven[0] };
 		return { action: 'add' };
 	}
 
@@ -372,8 +409,9 @@ var GoteroCore = (() => {
 		return { config: { orcid: id ?? '', page: url, family: url ? family : '' }, problems };
 	}
 
-	// What the user confirmed. Automatic runs stop when any of it changes.
-	const signature = ({ orcid, page, family }) => JSON.stringify([orcid, page, page ? foldName(family) : '']);
+	// What the user confirmed, for which Zotero account. Automatic runs stop when any of it changes.
+	const signature = ({ orcid, page, family }, account) =>
+		JSON.stringify([orcid, page, page ? foldName(family) : '', account || '']);
 
 	function searchQuery(given, family) {
 		const phrase = (value) => clip(value, 100).replace(/[\\"]/g, '\\$&');
@@ -429,22 +467,23 @@ var GoteroCore = (() => {
 	// A translator result, reduced to the fields a new item may set.
 	function cleanTranslated(json, automaticTags) {
 		if (!isObject(json) || ['attachment', 'note', 'annotation'].includes(json.itemType)) return null;
-		const item = { ...json };
+		const item = plain(json);
 		for (const field of ['attachments', 'notes', 'seeAlso', 'id', 'itemID', 'key', 'version', 'libraryID',
 			'collections', 'relations', 'deleted', 'inPublications', 'dateAdded', 'dateModified', 'path', 'accessDate']) {
 			delete item[field];
 		}
-		item.creators = list(json.creators).filter(isObject).map((c) => ({ ...c, creatorType: c.creatorType || 'author' }));
-		item.tags = (automaticTags ? list(json.tags) : [])
+		item.creators = list(item.creators).filter(isObject).map((c) => ({ ...c, creatorType: c.creatorType || 'author' }));
+		item.tags = (automaticTags ? list(item.tags) : [])
 			.map((t) => str(typeof t === 'string' ? t : t?.tag).trim())
 			.filter(Boolean)
 			.map((tag) => ({ tag, type: 1 }));
 		return item;
 	}
 
-	function summarize({ added, marked, failed }) {
+	function summarize({ added, marked, failed, review }) {
 		const parts = [];
 		if (added + marked) parts.push(`Added ${added + marked}`);
+		if (review) parts.push(`${review} not added, same title in library`);
 		if (failed) parts.push(`${failed} failed`);
 		return parts.join(', ') || 'Nothing new';
 	}
@@ -474,7 +513,7 @@ var GoteroCore = (() => {
 		MAX_PAGE_DOIS, parseOrcidId, parsePageUrl, normalizeDoi, isPreprintDoi, extractPageDois, foldName,
 		familyMatches, titleKey, splitName, parseWorks, pagePaper, mergePapers, mergePreprints, buildIndex,
 		keysFor, decide, readConfig, signature, searchQuery, parseSearch, itemFromOrcid, cleanTranslated,
-		summarize, isDue, pool,
+		summarize, isDue, pool, plain, firstAuthor,
 	};
 })();
 

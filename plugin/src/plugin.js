@@ -19,7 +19,7 @@ var GoteroPlugin = ({ id, rootURI, core, sync, session }) => {
 	const pref = (name) => Zotero.Prefs.get(`extensions.gotero.${name}`, true);
 
 	const statePath = () => PathUtils.join(Zotero.DataDirectory.dir, 'gotero.json');
-	const fresh = () => ({ version: 1, confirmed: '', handled: {}, rejected: {}, lastRun: 0, lastResult: null });
+	const fresh = () => ({ version: 1, confirmed: '', handled: {}, rejected: {}, reported: {}, lastRun: 0, lastResult: null });
 	// What gotero has done in this library. Kept next to the database, written atomically.
 	const store = {
 		data: fresh(),
@@ -45,6 +45,8 @@ var GoteroPlugin = ({ id, rootURI, core, sync, session }) => {
 		orcid: pref('orcid'), pageURL: pref('pageURL'), familyName: pref('familyName'),
 	});
 
+	const signature = (config) => core.signature(config, Zotero.Users.getCurrentUserID());
+
 	const interval = () => 1000 * (pref('intervalSeconds') > 0
 		? pref('intervalSeconds')
 		: 3600 * Math.max(1, pref('intervalHours') || 24));
@@ -60,10 +62,11 @@ var GoteroPlugin = ({ id, rootURI, core, sync, session }) => {
 		}
 	}
 
-	function notify(text) {
+	function notify(...lines) {
 		const popup = new Zotero.ProgressWindow({ closeOnClick: true });
 		popup.changeHeadline('gotero');
-		popup.addDescription(text);
+		// ProgressWindow turns <a> markup into links, and titles are remote text.
+		for (const line of lines) popup.addDescription(line.replaceAll('<', '\u2039'));
 		popup.show();
 		popup.startCloseTimer(8000);
 		popups.add(popup);
@@ -79,15 +82,21 @@ var GoteroPlugin = ({ id, rootURI, core, sync, session }) => {
 	}
 
 	// Resolves true when the user chooses to add what is listed.
-	function confirm(planned, parent) {
-		const row = ({ paper }, inLibrary) => ({
-			title: paper.title || paper.dois[0],
-			detail: [paper.year, paper.dois[0]].filter(Boolean).join(', '),
-			inLibrary,
+	function confirm(planned, config, parent) {
+		const row = (paper, creators, note) => ({
+			title: core.plain(paper.title || paper.dois[0]),
+			detail: [core.firstAuthor(creators), paper.year, paper.dois[0]].filter(Boolean).join(', '),
+			note,
 		});
 		return new Promise((resolve) => {
 			const io = {
-				rows: [...planned.add.map((p) => row(p, false)), ...planned.mark.map((p) => row(p, true))],
+				rows: [
+					...planned.add.map(({ paper, item }) => row(paper, item.creators, '')),
+					...planned.mark.map(({ paper, entry }) => row(paper, entry.creators, 'gotero-in-library')),
+					...planned.review.map(({ paper, entry }) => row(paper, entry.creators, 'gotero-review')),
+				],
+				count: planned.add.length + planned.mark.length,
+				sources: [config.orcid && `ORCID ${config.orcid}`, config.page].filter(Boolean).join(', '),
 				failed: planned.failed,
 				errors: planned.errors,
 				done: resolve,
@@ -108,8 +117,8 @@ var GoteroPlugin = ({ id, rootURI, core, sync, session }) => {
 			await finish(said.join(', '));
 			return notify(said.join(', '));
 		}
-		const signature = core.signature(config);
-		const confirmed = store.data.confirmed === signature;
+		const wanted = signature(config);
+		const confirmed = store.data.confirmed === wanted;
 		// Automatic runs only repeat what the user has already seen and accepted.
 		if (!manual) {
 			if (!confirmed) return;
@@ -123,16 +132,21 @@ var GoteroPlugin = ({ id, rootURI, core, sync, session }) => {
 			await finish(failedSources.join(', '));
 			return manual && notify(failedSources.join(', '));
 		}
-		if (!confirmed && !await confirm(planned, parent)) return;
+		if (!confirmed && !await confirm(planned, config, parent)) return;
 
 		const counts = await sync.apply(planned, config, store);
 		// A source that failed was never shown, so it has not been accepted.
-		if (!planned.errors.length) store.data.confirmed = signature;
+		if (!planned.errors.length) store.data.confirmed = wanted;
 		store.data.lastRun = Date.now();
 		const text = [core.summarize(counts), ...failedSources, ...said].join(', ');
 		await finish(text);
 		const total = counts.added + counts.marked;
-		if (total) notify(`Added ${total} ${total === 1 ? 'paper' : 'papers'} to My Publications`);
+		const unproven = manual ? planned.review.map(({ paper }) => paper.title) : counts.fresh;
+		const lines = [
+			...(total ? [`Added ${total} ${total === 1 ? 'paper' : 'papers'} to My Publications`] : []),
+			...unproven.slice(0, 3).map((title) => `Not added, same title in library: ${title}`),
+		];
+		if (lines.length) notify(...lines);
 		else if (manual) notify(text);
 	}
 
@@ -176,7 +190,7 @@ var GoteroPlugin = ({ id, rootURI, core, sync, session }) => {
 			const { config, problems } = readConfig();
 			return {
 				problems: problems.map((p) => PROBLEMS[p]),
-				confirmed: !!(config.orcid || config.page) && store.data.confirmed === core.signature(config),
+				confirmed: !!(config.orcid || config.page) && store.data.confirmed === signature(config),
 				running: !!running,
 				last: store.data.lastResult,
 			};

@@ -143,6 +143,8 @@ describe('extractPageDois', () => {
       '<!--'.repeat(200_000),
       '<script'.repeat(100_000),
       '<'.repeat(1_000_000),
+      '<style'.repeat(100_000),
+      '<!-- <script <style '.repeat(50_000),
       '<meta "'.repeat(100_000),
       '<meta name="citation_doi" '.repeat(50_000),
       'doi:'.repeat(200_000),
@@ -273,9 +275,11 @@ describe('parseWorks', () => {
 
 const paper = (over = {}) => ({ dois: [DOI], title: 'Bulk and surface plasmons in structured materials', year: '1987', type: 'journal-article', url: '', puts: ['9'], page: false, ...over })
 const row = (itemID, field, value, over = {}) => ({ itemID, key: `KEY${itemID}`, field, value, trashed: 0, published: 0, ...over })
+const by = (itemID, lastName, fieldMode = 0) => ({ itemID, lastName, fieldMode })
+const authors = (...names) => names.map((lastName) => ({ firstName: 'A', lastName, creatorType: 'author' }))
 
 describe('buildIndex and decide', () => {
-  const decide = (p, rows, handled = {}) => core.decide(p, core.buildIndex(rows), handled)
+  const decide = (p, rows, handled = {}, creators = []) => core.decide(p, core.buildIndex(rows, creators), handled)
   const record = (p, entry) => Object.fromEntries(core.keysFor(p, entry).map((k) => [k, 1]))
 
   test('adds a paper the library does not have', () => {
@@ -336,18 +340,61 @@ describe('buildIndex and decide', () => {
     expect(decide(paper({ dois: ['10.1000/other'], puts: ['x'] }), [], record(paper())).action).toBe('add')
   })
 
-  test('falls back to title and year so nothing is added twice', () => {
+  test('falls back to title, year and author so nothing is added twice', () => {
     const rows = [row(1, 'title', 'Bulk and Surface Plasmons in Structured Materials.'), row(1, 'date', '1987-03-00 March 1987')]
-    expect(decide(paper(), rows).action).toBe('mark')
-    expect(decide(paper({ dois: [] }), rows).action).toBe('mark')
-    expect(decide(paper({ year: '2001' }), rows).action).toBe('add')
+    const who = [by(1, 'Quinn'), by(1, 'Carberry')]
+    const mine = { creators: authors('Carberry') }
+    expect(decide(paper(mine), rows, {}, who).action).toBe('mark')
+    expect(decide(paper({ ...mine, dois: [] }), rows, {}, who).action).toBe('mark')
+    expect(decide(paper({ ...mine, year: '2001' }), rows, {}, who).action).toBe('add')
+    expect(decide(paper({ creators: [{ name: 'Josiah Carberry' }] }), rows, {}, who).action).toBe('mark')
+    expect(decide(paper(mine), rows, {}, [by(1, 'Josiah Carberry', 1)]).action).toBe('mark')
+  })
+
+  test("never marks a stranger's item on a title alone", () => {
+    const title = 'Introduction to the special issue'
+    const theirs = [row(1, 'title', title), row(1, 'date', '2019-00-00 2019'), row(1, 'DOI', '10.1000/theirs')]
+    const who = [by(1, 'Stranger')]
+    // Mine has no DOI, so nothing says who wrote it: not marked, not added twice, and reported.
+    const mine = paper({ dois: [], title, year: '2019', puts: ['77'] })
+    expect(decide(mine, theirs, {}, who)).toMatchObject({ action: 'review', entry: { itemID: 1 } })
+    // A looked-up record by other people is a different work.
+    expect(decide(paper({ title, year: '2019', creators: authors('Carberry') }), [row(1, 'title', title), row(1, 'date', '2019')], {}, who).action).toBe('add')
+    // A preprint against someone else's article with the same title.
+    const attention = [row(1, 'title', 'Attention in neural machines'), row(1, 'date', '2023')]
+    const preprint = paper({ dois: ['10.48550/arXiv.2401.00001'], title: 'Attention in neural machines', year: '2024', creators: authors('Carberry') })
+    expect(decide(preprint, attention, {}, who).action).toBe('add')
+    expect(decide(preprint, attention).action).toBe('review')
+  })
+
+  test('a shared DOI marks whoever the authors are', () => {
+    expect(decide(paper({ creators: authors('Carberry') }), [row(1, 'DOI', DOI)], {}, [by(1, 'Stranger')]).action).toBe('mark')
+  })
+
+  test('an unproven title match that is already public or in the trash', () => {
+    const rows = (over) => [row(1, 'title', paper().title, over), row(1, 'date', '1987', over)]
+    expect(decide(paper({ dois: [] }), rows({ published: 1 })).action).toBe('present')
+    expect(decide(paper({ dois: [] }), rows({ trashed: 1 })).action).toBe('review')
+    expect(decide(paper({ dois: [], creators: authors('Carberry') }), rows({ trashed: 1 }), {}, [by(1, 'Carberry')]).action).toBe('trashed')
+    expect(decide(paper({ creators: authors('Carberry') }), rows({ trashed: 1 }), {}, [by(1, 'Stranger')]).action).toBe('add')
+  })
+
+  test('keeps creators in order for the first author', () => {
+    const index = core.buildIndex([row(1, 'title', paper().title)], [by(1, 'Quinn'), by(1, 'Carberry'), by(2, 'Nobody')])
+    expect(index.byTitle.values().next().value[0].creators.map((c) => c.lastName)).toEqual(['Quinn', 'Carberry'])
+    expect(core.firstAuthor([{ lastName: 'Quinn' }, { lastName: 'Carberry' }])).toBe('Quinn')
+    expect(core.firstAuthor([{ name: 'The Collaboration' }])).toBe('The Collaboration')
+    expect(core.firstAuthor([])).toBe('')
+    expect(core.firstAuthor(undefined)).toBe('')
   })
 
   test('title fallback keeps two published DOIs apart', () => {
     const rows = [row(1, 'title', paper().title), row(1, 'date', '1987-00-00 1987'), row(1, 'DOI', '10.1000/different')]
-    expect(decide(paper(), rows).action).toBe('add')
-    expect(decide(paper({ dois: [] }), rows).action).toBe('mark')
-    expect(decide(paper({ dois: ['10.48550/arXiv.2001.00001'], year: '1986' }), rows).action).toBe('mark')
+    const who = [by(1, 'Carberry')]
+    const mine = { creators: authors('Carberry') }
+    expect(decide(paper(mine), rows, {}, who).action).toBe('add')
+    expect(decide(paper({ ...mine, dois: [] }), rows, {}, who).action).toBe('mark')
+    expect(decide(paper({ ...mine, dois: ['10.48550/arXiv.2001.00001'], year: '1986' }), rows, {}, who).action).toBe('mark')
   })
 })
 
@@ -365,6 +412,13 @@ describe('mergePreprints', () => {
 
   test('keeps two published papers with one title', () => {
     expect(core.mergePreprints([{ paper: paper() }, { paper: paper({ dois: ['10.1000/other'] }) }])).toHaveLength(2)
+  })
+
+  test('keeps a preprint by other authors apart', () => {
+    expect(core.mergePreprints([
+      { paper: paper({ creators: authors('Carberry') }) },
+      { paper: paper({ dois: ['10.48550/arXiv.2001.00001'], creators: authors('Quinn') }) },
+    ])).toHaveLength(2)
   })
 })
 
@@ -396,6 +450,12 @@ describe('config', () => {
     const sign = (over) => core.signature({ ...base, ...over })
     expect(sign({})).toBe(sign({ family: 'carberry' }))
     expect(new Set([sign({}), sign({ orcid: '' }), sign({ page: '' }), sign({ family: 'Smith' })]).size).toBe(4)
+  })
+
+  test('the signature changes with the Zotero account', () => {
+    const config = { orcid: '0000-0002-1825-0097', page: '', family: '' }
+    expect(core.signature(config, false)).toBe(core.signature(config))
+    expect(new Set([core.signature(config), core.signature(config, 1), core.signature(config, 2)]).size).toBe(3)
   })
 })
 
@@ -467,12 +527,31 @@ describe('items', () => {
   })
 })
 
+describe('bidi control characters', () => {
+  const evil = (text) => `\u202e${text}\u2066\u200f\u061c`
+
+  test('are removed from ORCID titles, search results and DOIs', () => {
+    const [work] = core.parseWorks({ group: [group(summary({ put: 1, title: evil('A long enough paper title') }))] })
+    expect(work.title).toBe('A long enough paper title')
+    const [match] = core.parseSearch({ 'expanded-result': [{ 'orcid-id': '0000-0002-1825-0097', 'credit-name': evil('J. Carberry'), 'institution-name': [evil('Brown')] }] })
+    expect(match).toEqual({ orcid: '0000-0002-1825-0097', name: 'J. Carberry', institutions: 'Brown' })
+    expect(core.normalizeDoi(evil(DOI))).toBe(DOI)
+  })
+
+  test('are removed from every field of a looked-up item', () => {
+    const json = core.cleanTranslated({ itemType: 'book', title: evil('t'), extra: evil('x'), creators: [{ firstName: evil('A'), lastName: evil('B') }], tags: [evil('tag')] }, true)
+    expect(json).toEqual({ itemType: 'book', title: 't', extra: 'x', creators: [{ firstName: 'A', lastName: 'B', creatorType: 'author' }], tags: [{ tag: 'tag', type: 1 }] })
+    expect(core.plain(evil('kept'))).toBe('kept')
+  })
+})
+
 describe('runtime helpers', () => {
   test('summarizes a run', () => {
     expect(core.summarize({ added: 2, marked: 1, failed: 0 })).toBe('Added 3')
     expect(core.summarize({ added: 0, marked: 0, failed: 0 })).toBe('Nothing new')
     expect(core.summarize({ added: 1, marked: 0, failed: 2 })).toBe('Added 1, 2 failed')
     expect(core.summarize({ added: 0, marked: 0, failed: 2 })).toBe('2 failed')
+    expect(core.summarize({ added: 0, marked: 0, failed: 0, review: 1 })).toBe('1 not added, same title in library')
   })
 
   test('knows when a run is due', () => {
