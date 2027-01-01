@@ -1,6 +1,8 @@
 package papers
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"slices"
@@ -177,6 +179,42 @@ func TestCheckURL(t *testing.T) {
 		if err != nil && strings.Contains(err.Error(), "secret") {
 			t.Errorf("the password is in the error: %v", err)
 		}
+	}
+}
+
+func TestPageRefusesAnAddressOverTheLimit(t *testing.T) {
+	var asked []string
+	long := "/" + strings.Repeat("a", 64<<10)
+	srv, _ := serve(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		asked = append(asked, r.URL.Path[:min(len(r.URL.Path), 20)])
+		switch r.URL.Path {
+		case "/robots.txt":
+			http.NotFound(w, r)
+		case "/pubs":
+			http.Redirect(w, r, long, http.StatusFound)
+		default:
+			w.Header().Set("Content-Type", "text/html")
+			fmt.Fprint(w, "doi:10.1000/a")
+		}
+	}))
+	for path, requests := range map[string]int{long: 0, "/pubs": 2} {
+		asked = nil
+		_, err := Page(t.Context(), srv.URL+path)
+		if err == nil || !strings.Contains(err.Error(), "over 8 KB") || len(err.Error()) > 200 {
+			t.Errorf("got %d bytes of error: %.200v", len(fmt.Sprint(err)), err)
+		}
+		if len(asked) != requests {
+			t.Errorf("asked for %q", asked)
+		}
+	}
+}
+
+// Rules times path can take a while, so an interrupt stops the matching.
+func TestRobotsMatchingStopsWithTheContext(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := robotsAllows(ctx, "User-agent: *\nDisallow: /x\n", "/x"); !errors.Is(err, context.Canceled) {
+		t.Errorf("got %v", err)
 	}
 }
 

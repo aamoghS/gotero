@@ -55,6 +55,9 @@ func get(ctx context.Context, target, accept string, limit int64, check func(con
 		req.Header.Set("User-Agent", userAgent)
 		req.Header.Set("Accept", accept)
 		resp, err := hc.Do(req)
+		if errors.Is(err, errTooLong) {
+			return nil, errTooLong // what wraps it repeats the address
+		}
 		if err != nil {
 			return nil, err
 		}

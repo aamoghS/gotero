@@ -18,7 +18,12 @@ const (
 	maxPageBytes   = 5 << 20
 	maxRobotsBytes = 500 << 10
 	maxPageIDs     = 1000
+	// maxAddress bounds the work of matching an address against robots.txt.
+	maxAddress = 8 << 10
 )
+
+// It does not repeat the address, which can be megabytes long.
+var errTooLong = errors.New("zotero: an address over 8 KB is not read")
 
 // CheckURL reports whether raw is a page that Page may read.
 func CheckURL(raw string) (*url.URL, error) {
@@ -137,6 +142,9 @@ func pageDOIs(page string) []string {
 // allowed asks the site's robots.txt whether gotero may fetch u. Redirect
 // targets are asked too.
 func allowed(ctx context.Context, u *url.URL) error {
+	if len(u.String()) > maxAddress {
+		return errTooLong
+	}
 	if _, err := CheckURL(u.String()); err != nil {
 		return err
 	}
@@ -156,15 +164,19 @@ func allowed(ctx context.Context, u *url.URL) error {
 	if u.RawQuery != "" {
 		path += "?" + u.RawQuery
 	}
-	if resp.status == http.StatusOK && !robotsAllows(string(resp.body), path) {
-		return fmt.Errorf("zotero: %s cannot be read: its robots.txt does not allow gotero", u)
+	if resp.status != http.StatusOK {
+		return nil
 	}
-	return nil
+	ok, err := robotsAllows(ctx, string(resp.body), path)
+	if err == nil && !ok {
+		err = fmt.Errorf("zotero: %s cannot be read: its robots.txt does not allow gotero", u)
+	}
+	return err
 }
 
 // robotsAllows applies the groups that name gotero, or else the "*" groups.
 // The longest matching rule wins, and Allow wins a tie.
-func robotsAllows(robots, path string) bool {
+func robotsAllows(ctx context.Context, robots, path string) (bool, error) {
 	type rule struct {
 		pattern string
 		allow   bool
@@ -203,12 +215,15 @@ func robotsAllows(robots, path string) bool {
 	}
 	allow, longest := true, -1
 	for _, r := range others {
+		if err := ctx.Err(); err != nil {
+			return false, err
+		}
 		n := len(r.pattern)
 		if (n > longest || n == longest && r.allow) && robotsMatch(r.pattern, path) {
 			allow, longest = r.allow, n
 		}
 	}
-	return allow
+	return allow, nil
 }
 
 // robotsMatch matches a rule, where * is any run of characters and a final $
