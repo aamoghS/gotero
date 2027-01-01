@@ -1,6 +1,7 @@
 package zotero
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"net/http"
@@ -10,8 +11,12 @@ import (
 	"github.com/aamoghS/gotero/v3/internal/jsonobj"
 )
 
+// listAt lists the endpoint at parts, which may hold caller-supplied keys.
 func listAt[T any](c *Client, p *Params, parts ...string) List[T] {
-	return newList[T](c, c.path(parts...), p)
+	if err := checkKeys(parts...); err != nil {
+		return List[T]{err: err}
+	}
+	return List[T]{c: c, path: c.path(parts...), params: p.values(), header: p.header()}
 }
 
 // Items lists every item in the library, children included.
@@ -26,32 +31,23 @@ func (c *Client) Trash(p *Params) List[Item] { return listAt[Item](c, p, "items"
 // Publications lists items in My Publications. User libraries only.
 func (c *Client) Publications(p *Params) List[Item] {
 	if c.lib.Type != UserLibrary {
-		return failedList[Item](ErrNotUserLib)
+		return List[Item]{err: ErrNotUserLib}
 	}
 	return listAt[Item](c, p, "publications", "items")
 }
 
 // Children lists the child items (notes, attachments) of an item.
 func (c *Client) Children(key string, p *Params) List[Item] {
-	if err := checkKeys(key); err != nil {
-		return failedList[Item](err)
-	}
 	return listAt[Item](c, p, "items", key, "children")
 }
 
 // CollectionItems lists the items in a collection, children included.
 func (c *Client) CollectionItems(key string, p *Params) List[Item] {
-	if err := checkKeys(key); err != nil {
-		return failedList[Item](err)
-	}
 	return listAt[Item](c, p, "collections", key, "items")
 }
 
 // CollectionItemsTop lists the top-level items in a collection.
 func (c *Client) CollectionItemsTop(key string, p *Params) List[Item] {
-	if err := checkKeys(key); err != nil {
-		return failedList[Item](err)
-	}
 	return listAt[Item](c, p, "collections", key, "items", "top")
 }
 
@@ -112,29 +108,18 @@ type DeletedObjects struct {
 
 // Deleted returns what was deleted after library version since.
 func (c *Client) Deleted(ctx context.Context, since int) (DeletedObjects, error) {
-	var d DeletedObjects
-	_, err := c.getJSON(ctx, c.path("deleted"), sinceQuery(since), &d)
-	return d, err
+	return getAs[DeletedObjects](ctx, c, c.path("deleted"), sinceQuery(since))
 }
 
 // CreateItems creates items, 50 per request. Each request carries a random
 // Zotero-Write-Token, so a retried request cannot create duplicates.
 func (c *Client) CreateItems(ctx context.Context, items []ItemData, opts ...WriteOption) (WriteResult, error) {
-	objs, err := marshalAll(items)
-	if err != nil {
-		return WriteResult{}, err
-	}
-	return c.writeObjects(ctx, c.path("items"), objs, writeVersion(opts), true)
+	return writeObjects(ctx, c, c.path("items"), items, opts, true)
 }
 
 func itemWithIdentity(it Item) ItemData {
 	d := it.Data
-	if d.Key == "" {
-		d.Key = it.Key
-	}
-	if d.Version == 0 {
-		d.Version = it.Version
-	}
+	d.Key, d.Version = cmp.Or(d.Key, it.Key), cmp.Or(d.Version, it.Version)
 	return d
 }
 
@@ -155,11 +140,7 @@ func (c *Client) UpdateItems(ctx context.Context, items []Item, opts ...WriteOpt
 	for i, it := range items {
 		datas[i] = itemWithIdentity(it)
 	}
-	objs, err := marshalAll(datas)
-	if err != nil {
-		return WriteResult{}, err
-	}
-	return c.writeObjects(ctx, c.path("items"), objs, writeVersion(opts), false)
+	return writeObjects(ctx, c, c.path("items"), datas, opts, false)
 }
 
 // ReplaceItem replaces an item on the server with item.Data (PUT). Unlike
@@ -221,10 +202,6 @@ func (c *Client) patchItems(ctx context.Context, items []Item, opts []WriteOptio
 		changed = append(changed, fields)
 		orig = append(orig, i)
 	}
-	objs, err := marshalAll(changed)
-	if err != nil {
-		return WriteResult{}, err
-	}
-	res, err := c.writeObjects(ctx, c.path("items"), objs, writeVersion(opts), false)
+	res, err := writeObjects(ctx, c, c.path("items"), changed, opts, false)
 	return res.remap(orig), err
 }

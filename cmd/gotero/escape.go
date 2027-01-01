@@ -12,16 +12,6 @@ import (
 // escape sequence such as OSC 52 or a cursor move. Raw bibtex and ris output
 // is the server's bytes and does not pass through it.
 func visible(s string) string {
-	clean := true
-	for i := 0; i < len(s); i++ {
-		if s[i] < 0x20 || s[i] >= 0x7f {
-			clean = false
-			break
-		}
-	}
-	if clean {
-		return s
-	}
 	var b strings.Builder
 	for i := 0; i < len(s); {
 		r, n := utf8.DecodeRuneInString(s[i:])

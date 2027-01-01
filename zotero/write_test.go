@@ -315,8 +315,9 @@ func TestLocalModeRefusesEveryWrite(t *testing.T) {
 			_, err := env.SetSettings(ctx, map[string]Setting{"k": {Value: json.RawMessage(`1`)}})
 			return err
 		},
-		"DeleteSetting": func() error { _, err := env.DeleteSetting(ctx, "k"); return err },
-		"SetFullText":   func() error { return env.SetFullText(ctx, "A", FullTextContent{}) },
+		"DeleteSetting":     func() error { _, err := env.DeleteSetting(ctx, "k"); return err },
+		"SetFullText":       func() error { return env.SetFullText(ctx, "A", FullTextContent{}) },
+		"UploadAttachments": func() error { _, err := env.UploadAttachments(ctx, []string{"a.pdf"}, ""); return err },
 	}
 	for name, call := range writes {
 		if err := call(); !errors.Is(err, ErrReadOnly) {

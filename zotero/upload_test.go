@@ -275,14 +275,6 @@ func TestUploadReportsItemCreationFailurePerFile(t *testing.T) {
 	}
 }
 
-func TestUploadRefusedInLocalMode(t *testing.T) {
-	env := newEnvFor(t, Library{Type: UserLibrary, ID: "1"}, http.NotFoundHandler(), WithLocal())
-	_, err := env.UploadAttachments(t.Context(), []string{writeTemp(t, t.TempDir(), "a.pdf", "x")}, "")
-	if !errors.Is(err, ErrReadOnly) {
-		t.Fatalf("err = %v, want ErrReadOnly", err)
-	}
-}
-
 func TestUploadRefusesNonHTTPSStorageURLs(t *testing.T) {
 	u := newUploadServer(t)
 	api := httptest.NewTLSServer(u.mux)

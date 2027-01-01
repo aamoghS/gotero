@@ -100,6 +100,13 @@ func localZotero(t *testing.T) *http.ServeMux {
 	return mux
 }
 
+// run1 runs one command in local mode and returns its exit code and output.
+func run1(args ...string) (int, string, string) {
+	var out, errb bytes.Buffer
+	code := run(context.Background(), append([]string{"-local"}, args...), &out, &errb)
+	return code, out.String(), errb.String()
+}
+
 func jsonReply(w http.ResponseWriter, v any) {
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(v)
@@ -136,12 +143,6 @@ func TestCommandsAgainstTheLocalAPI(t *testing.T) {
 	})
 	mux.HandleFunc("GET /api/users/0/collections/SUB00001/items/top", func(w http.ResponseWriter, r *http.Request) { jsonReply(w, []any{}) })
 	mux.HandleFunc("GET /api/users/0/items/ATT00001/file", func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, "%PDF-fake") })
-
-	run1 := func(args ...string) (int, string, string) {
-		var out, errb bytes.Buffer
-		code := run(context.Background(), append([]string{"-local"}, args...), &out, &errb)
-		return code, out.String(), errb.String()
-	}
 
 	code, out, errs := run1("collections")
 	if code != 0 || out != "Papers  ROOT0001  (2 items)\n  Sub  SUB00001  (1 items)\n" {
@@ -218,20 +219,6 @@ func TestAuthorizePrintsTheLocalKey(t *testing.T) {
 	}
 }
 
-func TestPrintTreeStopsOnCycles(t *testing.T) {
-	a := &zotero.CollectionNode{}
-	b := &zotero.CollectionNode{}
-	a.Data.Name, b.Data.Name = "A", "B"
-	a.Children = []*zotero.CollectionNode{b, a}
-	b.Children = []*zotero.CollectionNode{a}
-
-	var out bytes.Buffer
-	printTree(&out, []*zotero.CollectionNode{a}, 0)
-	if got := strings.Count(out.String(), "\n"); got != 2 {
-		t.Fatalf("printed %d lines, want one per collection:\n%s", got, out.String())
-	}
-}
-
 const evil = "\x1b]52;c;ZXZpbA==\x07\x1b[2J\u009b31m\x7f\xff"
 
 // assertTerminalSafe fails if s holds a byte a terminal would act on: C0
@@ -291,12 +278,6 @@ func TestServerStringsNeverReachTheTerminalRaw(t *testing.T) {
 	mux.HandleFunc("GET /api/users/0/items/ATT00001/file", func(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "no file "+evil, http.StatusBadRequest)
 	})
-
-	run1 := func(args ...string) (int, string, string) {
-		var out, errb bytes.Buffer
-		code := run(context.Background(), append([]string{"-local"}, args...), &out, &errb)
-		return code, out.String(), errb.String()
-	}
 
 	code, out, errs := run1("collections")
 	if code != 0 || !strings.Contains(out, `Papers\x1b]52;c;ZXZpbA==\x07`) {

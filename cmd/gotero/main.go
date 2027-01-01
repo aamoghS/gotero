@@ -8,9 +8,10 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"os"
 	"os/signal"
-	"sort"
+	"slices"
 	"syscall"
 
 	"github.com/aamoghS/gotero/v3/zotero"
@@ -63,9 +64,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 
 	err := cmd.run(ctx, g, top.Args()[1:], stdout)
 	switch {
-	case err == nil:
-		return 0
-	case errors.Is(err, flag.ErrHelp):
+	case err == nil, errors.Is(err, flag.ErrHelp):
 		return 0
 	case errors.Is(err, errParsed):
 		return 2
@@ -86,12 +85,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 func usage(w io.Writer, fs *flag.FlagSet) {
 	fmt.Fprintln(w, "usage: gotero [global flags] <command> [command flags] [args]")
 	fmt.Fprintln(w, "\ncommands:")
-	names := make([]string, 0, len(commands))
-	for n := range commands {
-		names = append(names, n)
-	}
-	sort.Strings(names)
-	for _, n := range names {
+	for _, n := range slices.Sorted(maps.Keys(commands)) {
 		fmt.Fprintf(w, "  %-12s %s\n", n, commands[n].summary)
 	}
 	fmt.Fprintln(w, "\nglobal flags:")
@@ -196,11 +190,8 @@ func (g *globals) client(extra ...zotero.Option) (*zotero.Client, error) {
 		level = slog.LevelDebug
 	}
 	opts := []zotero.Option{zotero.WithLogger(slog.New(slog.NewTextHandler(g.stderr, &slog.HandlerOptions{Level: level})))}
-	switch {
-	case g.local && g.localKey != "":
-		opts = append(opts, zotero.WithLocalKey(g.localKey))
-	case g.local:
-		opts = append(opts, zotero.WithLocal())
+	if g.local {
+		opts = append(opts, zotero.WithLocalKey(g.localKey)) // read-only without a key
 	}
 	return zotero.New(lib, g.apiKey, append(opts, extra...)...)
 }

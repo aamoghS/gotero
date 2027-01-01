@@ -1,6 +1,7 @@
 package zotero
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 )
@@ -34,11 +35,7 @@ func (c *Client) Searches(p *Params) List[Search] { return listAt[Search](c, p, 
 
 // CreateSearches creates saved searches, 50 per request, with write tokens.
 func (c *Client) CreateSearches(ctx context.Context, searches []SearchData, opts ...WriteOption) (WriteResult, error) {
-	objs, err := marshalAll(searches)
-	if err != nil {
-		return WriteResult{}, err
-	}
-	return c.writeObjects(ctx, c.path("searches"), objs, writeVersion(opts), true)
+	return writeObjects(ctx, c, c.path("searches"), searches, opts, true)
 }
 
 // UpdateSearches updates saved searches, 50 per request. Each search's own
@@ -49,21 +46,12 @@ func (c *Client) UpdateSearches(ctx context.Context, searches []Search, opts ...
 	datas := make([]SearchData, len(searches))
 	for i, s := range searches {
 		datas[i] = s.Data
-		if datas[i].Key == "" {
-			datas[i].Key = s.Key
-		}
-		if datas[i].Version == 0 {
-			datas[i].Version = s.Version
-		}
+		datas[i].Key, datas[i].Version = cmp.Or(s.Data.Key, s.Key), cmp.Or(s.Data.Version, s.Version)
 		if datas[i].Key == "" {
 			return WriteResult{}, fmt.Errorf("zotero: search %d has no key; use CreateSearches to create searches", i)
 		}
 	}
-	objs, err := marshalAll(datas)
-	if err != nil {
-		return WriteResult{}, err
-	}
-	return c.writeObjects(ctx, c.path("searches"), objs, writeVersion(opts), false)
+	return writeObjects(ctx, c, c.path("searches"), datas, opts, false)
 }
 
 // DeleteSearches deletes saved searches by key. See DeleteItems.

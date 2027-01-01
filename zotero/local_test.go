@@ -1,8 +1,6 @@
 package zotero
 
 import (
-	"crypto/md5"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
@@ -53,13 +51,7 @@ func localWriteServer(t *testing.T, rec *recorder, serverID string) (*http.Serve
 func newLocalEnv(t *testing.T, h http.Handler, opts ...Option) *testEnv {
 	t.Helper()
 	env := newEnvFor(t, Library{Type: UserLibrary, ID: "0"}, h, opts...)
-	// newEnvFor points at the server root; the local API lives under /api.
-	c, err := New(Library{Type: UserLibrary, ID: "0"}, testKey, append([]Option{WithBaseURL(env.srv.URL + "/api")}, opts...)...)
-	if err != nil {
-		t.Fatal(err)
-	}
-	c.now, c.sleep = env.clock.Now, env.clock.Sleep
-	env.Client = c
+	env.base += "/api" // the local API lives there, not at the server root
 	return env
 }
 
@@ -207,7 +199,6 @@ func TestLocalUploadFollowsTheRelativeUploadURL(t *testing.T) {
 	if err := os.WriteFile(path, []byte("%PDF local"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	sum := md5.Sum([]byte("%PDF local"))
 	var stored, registered string
 
 	mux.HandleFunc("POST /api/users/0/items", func(w http.ResponseWriter, r *http.Request) {
@@ -220,7 +211,7 @@ func TestLocalUploadFollowsTheRelativeUploadURL(t *testing.T) {
 			w.WriteHeader(http.StatusNoContent)
 			return
 		}
-		if r.PostForm.Get("md5") != hex.EncodeToString(sum[:]) {
+		if r.PostForm.Get("md5") != sum("%PDF local") {
 			t.Errorf("md5 %q", r.PostForm.Get("md5"))
 		}
 		writeJSON(w, 200, map[string]any{"url": "/api/local/uploads/UPKEY1", "uploadKey": "UPKEY1", "contentType": "application/pdf", "prefix": "", "suffix": ""})

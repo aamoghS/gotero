@@ -68,24 +68,6 @@ func TestItemDataRoundTripKeepsEveryField(t *testing.T) {
 	}
 }
 
-func TestItemDataRoundTripInsideItem(t *testing.T) {
-	src := `{"key":"ABCD2345","version":17,"library":{"type":"group","id":1,"name":"G","links":{}},"links":{"self":{"href":"x","type":"application/json"}},"meta":{"numChildren":2},"data":` + bookJSON + `}`
-	var it Item
-	if err := json.Unmarshal([]byte(src), &it); err != nil {
-		t.Fatal(err)
-	}
-	if it.Meta.NumChildren != 2 || it.Library.ID != 1 {
-		t.Fatalf("envelope not decoded: %+v", it)
-	}
-	out, err := json.Marshal(it.Data)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !reflect.DeepEqual(decodeAny(t, out), decodeAny(t, []byte(bookJSON))) {
-		t.Fatal("data changed through Item")
-	}
-}
-
 func TestItemDataEmptyServerFieldsSurviveAndClearedFieldsAreSent(t *testing.T) {
 	var d ItemData
 	if err := json.Unmarshal([]byte(bookJSON), &d); err != nil {

@@ -7,32 +7,21 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
-	"sync/atomic"
 	"testing"
 )
 
-type countingTransport struct {
-	base  http.RoundTripper
-	calls atomic.Int32
-}
-
-func (c *countingTransport) RoundTrip(r *http.Request) (*http.Response, error) {
-	c.calls.Add(1)
-	return c.base.RoundTrip(r)
-}
-
 func TestInjectedHTTPClientIsUsed(t *testing.T) {
-	ct := &countingTransport{base: http.DefaultTransport}
+	rt := &recordingTransport{base: http.DefaultTransport}
 	var sawKey string
 	env := newEnv(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		sawKey = r.Header.Get("Zotero-API-Key")
 		writeJSON(w, 200, map[string]int{})
-	}), WithHTTPClient(&http.Client{Transport: ct}))
+	}), WithHTTPClient(&http.Client{Transport: rt}))
 	if _, err := env.getJSON(t.Context(), env.path("items"), nil, nil); err != nil {
 		t.Fatal(err)
 	}
-	if ct.calls.Load() != 1 {
-		t.Fatalf("injected transport used %d times, want 1", ct.calls.Load())
+	if len(rt.paths) != 1 {
+		t.Fatalf("injected transport used %d times, want 1", len(rt.paths))
 	}
 	if sawKey != testKey {
 		t.Fatal("auth was not applied on top of the injected client")

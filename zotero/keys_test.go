@@ -14,40 +14,16 @@ func TestCallerKeysThatAreDotSegmentsOrEmptyAreRefusedWithoutARequest(t *testing
 		writeJSON(w, http.StatusOK, map[string]any{})
 	}))
 	ctx := t.Context()
-	drain := func(l List[Item]) error {
-		for _, err := range l.All(ctx) {
-			if err != nil {
-				return err
-			}
-		}
-		return nil
-	}
-	drainCols := func(l List[Collection]) error {
-		for _, err := range l.All(ctx) {
-			if err != nil {
-				return err
-			}
-		}
-		return nil
-	}
-	drainTags := func(l List[TagEntry]) error {
-		for _, err := range l.All(ctx) {
-			if err != nil {
-				return err
-			}
-		}
-		return nil
-	}
 	calls := map[string]func(key string) error{
-		"ItemTags":           func(k string) error { return drainTags(env.ItemTags(k, nil)) },
-		"CollectionTags":     func(k string) error { return drainTags(env.CollectionTags(k, nil)) },
+		"ItemTags":           func(k string) error { _, err := env.ItemTags(k, nil).Collect(ctx); return err },
+		"CollectionTags":     func(k string) error { _, err := env.CollectionTags(k, nil).Collect(ctx); return err },
 		"Item":               func(k string) error { _, err := env.Item(ctx, k, nil); return err },
-		"Children":           func(k string) error { return drain(env.Children(k, nil)) },
-		"CollectionItems":    func(k string) error { return drain(env.CollectionItems(k, nil)) },
-		"CollectionItemsTop": func(k string) error { return drain(env.CollectionItemsTop(k, nil)) },
+		"Children":           func(k string) error { _, err := env.Children(k, nil).Collect(ctx); return err },
+		"CollectionItems":    func(k string) error { _, err := env.CollectionItems(k, nil).Collect(ctx); return err },
+		"CollectionItemsTop": func(k string) error { _, err := env.CollectionItemsTop(k, nil).Collect(ctx); return err },
 		"NumCollectionItems": func(k string) error { _, err := env.NumCollectionItems(ctx, k); return err },
 		"Collection":         func(k string) error { _, err := env.Collection(ctx, k); return err },
-		"CollectionsSub":     func(k string) error { return drainCols(env.CollectionsSub(k, nil)) },
+		"CollectionsSub":     func(k string) error { _, err := env.CollectionsSub(k, nil).Collect(ctx); return err },
 		"FullText":           func(k string) error { _, err := env.FullText(ctx, k); return err },
 		"File":               func(k string) error { _, err := env.File(ctx, k); return err },
 		"Setting":            func(k string) error { _, err := env.Setting(ctx, k); return err },

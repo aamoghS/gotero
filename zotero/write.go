@@ -143,27 +143,23 @@ func jsonHeader(version int) http.Header {
 	return h
 }
 
-func marshalAll[T any](xs []T) ([]json.RawMessage, error) {
-	out := make([]json.RawMessage, len(xs))
-	for i, x := range xs {
-		b, err := json.Marshal(x)
-		if err != nil {
-			return nil, fmt.Errorf("zotero: encode object %d: %w", i, err)
-		}
-		out[i] = b
-	}
-	return out, nil
-}
-
 // writeObjects posts objs to path in chunks of 50 and merges the results. A
 // failed request returns what earlier chunks achieved along with the error.
-func (c *Client) writeObjects(ctx context.Context, path string, objs []json.RawMessage, version int, token bool) (WriteResult, error) {
+func writeObjects[T any](ctx context.Context, c *Client, path string, objs []T, opts []WriteOption, token bool) (WriteResult, error) {
+	raws := make([]json.RawMessage, len(objs))
+	for i, o := range objs {
+		b, err := json.Marshal(o)
+		if err != nil {
+			return WriteResult{}, fmt.Errorf("zotero: encode object %d: %w", i, err)
+		}
+		raws[i] = b
+	}
 	res := newWriteResult()
 	if err := c.checkWritable(); err != nil {
 		return res, err
 	}
-	offset := 0
-	for chunk := range slices.Chunk(objs, maxWriteObjects) {
+	version, offset := writeVersion(opts), 0
+	for chunk := range slices.Chunk(raws, maxWriteObjects) {
 		body, err := json.Marshal(chunk)
 		if err != nil {
 			return res, err

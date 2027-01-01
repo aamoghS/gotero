@@ -59,19 +59,10 @@ func collectionsCmd(ctx context.Context, g *globals, args []string, out io.Write
 }
 
 func printTree(out io.Writer, nodes []*zotero.CollectionNode, depth int) {
-	seen := map[*zotero.CollectionNode]bool{}
-	var walk func(nodes []*zotero.CollectionNode, depth int)
-	walk = func(nodes []*zotero.CollectionNode, depth int) {
-		for _, n := range nodes {
-			if seen[n] {
-				continue
-			}
-			seen[n] = true
-			fmt.Fprintf(out, "%s%s  %s  (%d items)\n", strings.Repeat("  ", depth), visible(n.Data.Name), visible(n.Key), n.Meta.NumItems)
-			walk(n.Children, depth+1)
-		}
+	for _, n := range nodes {
+		fmt.Fprintf(out, "%s%s  %s  (%d items)\n", strings.Repeat("  ", depth), visible(n.Data.Name), visible(n.Key), n.Meta.NumItems)
+		printTree(out, n.Children, depth+1)
 	}
-	walk(nodes, depth)
 }
 
 func itemsCmd(ctx context.Context, g *globals, args []string, out io.Writer) error {
@@ -118,21 +109,18 @@ func itemsCmd(ctx context.Context, g *globals, args []string, out io.Writer) err
 		return nil
 	}
 
-	items := []zotero.Item{}
+	var page zotero.Page[zotero.Item]
 	if *all {
-		if items, err = list.Collect(ctx); err != nil {
-			return err
-		}
+		page.Items, err = list.Collect(ctx)
 	} else {
-		page, err := list.Page(ctx)
-		if err != nil {
-			return err
-		}
-		items = page.Items
+		page, err = list.Page(ctx)
+	}
+	if err != nil {
+		return err
 	}
 	enc := json.NewEncoder(out)
 	enc.SetIndent("", "  ")
-	return enc.Encode(append([]zotero.Item{}, items...))
+	return enc.Encode(append([]zotero.Item{}, page.Items...))
 }
 
 func tagsCmd(ctx context.Context, g *globals, args []string, out io.Writer) error {

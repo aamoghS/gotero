@@ -158,38 +158,24 @@ func (c *Client) download(ctx context.Context, s *filestore.Store, rel string, a
 	if err != nil {
 		return "", false, err
 	}
-	p = filepath.Join(f.Dir(), cl.Name)
-	if cl.Action == filestore.PlaceSkip {
-		if cl.Adopted {
-			c.saveManifest(f)
+	skipped = cl.Action == filestore.PlaceSkip
+	if !skipped {
+		rc, err := c.File(ctx, att.Key)
+		if err == nil {
+			err = f.WriteFile(cl.Name, rc, sum)
+			rc.Close()
 		}
-		return p, true, nil
+		if err != nil {
+			f.Release(cl.Name, cl.Action)
+			return "", false, err
+		}
 	}
-	if err := c.fetchTo(ctx, f, cl.Name, att.Key, sum); err != nil {
-		f.Release(cl.Name, cl.Action)
-		return "", false, err
+	if !skipped || cl.Adopted {
+		if err := f.Commit(att.Key, cl.Name, sum); err != nil {
+			c.log.Warn("zotero: could not update the manifest", "folder", f.Dir(), "error", err)
+		}
 	}
-	if err := f.Commit(att.Key, cl.Name, sum); err != nil {
-		c.log.Warn("zotero: could not update the manifest", "folder", f.Dir(), "error", err)
-	}
-	return p, false, nil
-}
-
-func (c *Client) saveManifest(f *filestore.Folder) {
-	if err := f.Save(); err != nil {
-		c.log.Warn("zotero: could not update the manifest", "folder", f.Dir(), "error", err)
-	}
-}
-
-// fetchTo downloads the stored file of key into the folder as name. See
-// filestore.Folder.WriteFile for what a failure leaves behind.
-func (c *Client) fetchTo(ctx context.Context, f *filestore.Folder, name, key, wantSum string) error {
-	rc, err := c.File(ctx, key)
-	if err != nil {
-		return err
-	}
-	defer rc.Close()
-	return f.WriteFile(name, rc, wantSum)
+	return filepath.Join(f.Dir(), cl.Name), skipped, nil
 }
 
 // ExportOptions tunes ExportCollection.
@@ -241,23 +227,13 @@ type exportJob struct {
 type exportTarget struct{ key, dir string }
 
 // exportTargets lists n and every collection below it with its folder under
-// parent. Each node is visited once, so a malformed tree cannot recurse forever.
+// parent. AllCollections returns a tree, so this ends.
 func exportTargets(n *CollectionNode, parent string) []exportTarget {
-	var out []exportTarget
-	seen := map[*CollectionNode]bool{}
-	var walk func(n *CollectionNode, parent string)
-	walk = func(n *CollectionNode, parent string) {
-		if seen[n] {
-			return
-		}
-		seen[n] = true
-		dir := filepath.Join(parent, filestore.SanitizeDirName(n.Data.Name))
-		out = append(out, exportTarget{n.Key, dir})
-		for _, child := range n.Children {
-			walk(child, dir)
-		}
+	dir := filepath.Join(parent, filestore.SanitizeDirName(n.Data.Name))
+	out := []exportTarget{{n.Key, dir}}
+	for _, child := range n.Children {
+		out = append(out, exportTargets(child, dir)...)
 	}
-	walk(n, parent)
 	return out
 }
 

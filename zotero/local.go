@@ -32,9 +32,7 @@ func (c *Client) AuthorizeLocal(ctx context.Context, appName string) (LocalKey, 
 	if appName == "" {
 		return k, errors.New("zotero: AuthorizeLocal needs an app name")
 	}
-	b, err := json.Marshal(struct {
-		AppName string `json:"appName"`
-	}{appName})
+	b, err := json.Marshal(map[string]string{"appName": appName})
 	if err != nil {
 		return k, err
 	}

@@ -18,12 +18,10 @@ type FullTextContent struct {
 
 // FullText returns the indexed full text of an attachment item.
 func (c *Client) FullText(ctx context.Context, key string) (FullTextContent, error) {
-	var ft FullTextContent
 	if err := checkKeys(key); err != nil {
-		return ft, err
+		return FullTextContent{}, err
 	}
-	_, err := c.getJSON(ctx, c.path("items", key, "fulltext"), nil, &ft)
-	return ft, err
+	return getAs[FullTextContent](ctx, c, c.path("items", key, "fulltext"), nil)
 }
 
 // NewFullText maps the keys of items whose full text changed after library

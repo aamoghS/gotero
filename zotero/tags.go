@@ -25,17 +25,11 @@ func (c *Client) Tags(p *Params) List[TagEntry] { return listAt[TagEntry](c, p, 
 
 // ItemTags lists the tags on one item.
 func (c *Client) ItemTags(key string, p *Params) List[TagEntry] {
-	if err := checkKeys(key); err != nil {
-		return failedList[TagEntry](err)
-	}
 	return listAt[TagEntry](c, p, "items", key, "tags")
 }
 
 // CollectionTags lists the tags used by items in a collection.
 func (c *Client) CollectionTags(key string, p *Params) List[TagEntry] {
-	if err := checkKeys(key); err != nil {
-		return failedList[TagEntry](err)
-	}
 	return listAt[TagEntry](c, p, "collections", key, "tags")
 }
 

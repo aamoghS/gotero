@@ -1,6 +1,7 @@
 package zotero
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"log/slog"
@@ -28,11 +29,7 @@ type Library struct {
 }
 
 func (l Library) prefix() string {
-	kind := "users"
-	if l.Type == GroupLibrary {
-		kind = "groups"
-	}
-	return "/" + kind + "/" + url.PathEscape(l.ID)
+	return "/" + string(l.Type) + "s/" + url.PathEscape(l.ID)
 }
 
 const (
@@ -158,14 +155,11 @@ func New(lib Library, apiKey string, opts ...Option) (*Client, error) {
 		return nil, fmt.Errorf("zotero: %s library ID is invalid", lib.Type)
 	}
 
-	root := cfg.baseURL
-	switch {
-	case root != "":
-	case cfg.local:
+	root := defaultBaseURL
+	if cfg.local {
 		root = localBaseURL
-	default:
-		root = defaultBaseURL
 	}
+	root = cmp.Or(cfg.baseURL, root)
 	u, err := url.Parse(root)
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 		return nil, fmt.Errorf("zotero: invalid base URL %q", root)

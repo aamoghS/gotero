@@ -152,17 +152,8 @@ func TestAllCollectionsBuildsTheTree(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var render func(ns []*CollectionNode, depth int) []string
-	render = func(ns []*CollectionNode, depth int) []string {
-		var out []string
-		for _, n := range ns {
-			out = append(out, strings.Repeat("-", depth)+n.Data.Name)
-			out = append(out, render(n.Children, depth+1)...)
-		}
-		return out
-	}
 	want := []string{"Animals", "-Alpha", "--Deep", "-beta", "Zebra"}
-	if got := render(tree, 0); !slices.Equal(got, want) {
+	if got := renderTree(tree, 0); !slices.Equal(got, want) {
 		t.Fatalf("tree %v, want %v", got, want)
 	}
 
@@ -170,7 +161,7 @@ func TestAllCollectionsBuildsTheTree(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := render(sub, 0); !slices.Equal(got, []string{"Alpha", "-Deep", "beta"}) {
+	if got := renderTree(sub, 0); !slices.Equal(got, []string{"Alpha", "-Deep", "beta"}) {
 		t.Fatalf("subtree %v", got)
 	}
 	if _, err := env.AllCollections(t.Context(), "NOPE0000"); !errors.Is(err, ErrNotFound) {

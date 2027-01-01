@@ -3,6 +3,7 @@
 package filestore
 
 import (
+	"bytes"
 	"crypto/md5"
 	"crypto/rand"
 	"encoding/hex"
@@ -80,20 +81,6 @@ func (s *Store) Folder(rel string) (*Folder, error) {
 	return f, nil
 }
 
-// createTemp makes an empty temp file in rel. The mode is 0o644 before the
-// umask, like any file a program creates.
-func (s *Store) createTemp(rel string) (*os.File, string, error) {
-	for range 10 {
-		p := filepath.Join(rel, ".gotero-"+rand.Text()+".part")
-		f, err := s.root.OpenFile(p, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
-		if errors.Is(err, fs.ErrExist) {
-			continue
-		}
-		return f, p, err
-	}
-	return nil, "", errors.New("zotero: could not create a temporary file")
-}
-
 // sum returns the hex md5 of the file at p, or "" if it cannot be read. Zotero
 // reports attachment checksums as md5, so this is a comparison, not security.
 func (s *Store) sum(p string) string {
@@ -151,21 +138,15 @@ type ClaimResult struct {
 func (f *Folder) Claim(key, want, sum string) (ClaimResult, error) {
 	f.mu.Lock()
 	own, ok := f.files[key]
-	f.mu.Unlock()
 	if !ok {
 		manifestMu.Lock()
-		m := readManifest(f.s.root, f.rel)
+		own, ok = readManifest(f.s.root, f.rel)[key]
 		manifestMu.Unlock()
-		if name, found := m[key]; found {
-			f.mu.Lock()
-			if _, exists := f.files[key]; !exists {
-				f.files[key] = name
-				f.owner[strings.ToLower(name)] = key
-			}
-			own, ok = f.files[key]
-			f.mu.Unlock()
+		if ok {
+			f.files[key], f.owner[strings.ToLower(own)] = own, key
 		}
 	}
+	f.mu.Unlock()
 	if ok {
 		if sum != "" && f.s.sum(filepath.Join(f.rel, own)) == sum {
 			f.mu.Lock()
@@ -241,17 +222,11 @@ func (f *Folder) Release(name string, a Placement) {
 	_ = f.s.root.Remove(filepath.Join(f.rel, name))
 }
 
-// Commit records a finished download in the manifest.
+// Commit records that name holds key's file and merges this run's entries into
+// the manifest on disk.
 func (f *Folder) Commit(key, name, sum string) error {
 	f.mu.Lock()
 	f.record(key, name, sum)
-	f.mu.Unlock()
-	return f.Save()
-}
-
-// Save merges this run's entries into the manifest on disk.
-func (f *Folder) Save() error {
-	f.mu.Lock()
 	changed := maps.Clone(f.dirty)
 	f.mu.Unlock()
 
@@ -259,7 +234,11 @@ func (f *Folder) Save() error {
 	defer manifestMu.Unlock()
 	m := readManifest(f.s.root, f.rel)
 	maps.Copy(m, changed)
-	return f.s.writeManifest(f.rel, m)
+	b, err := json.MarshalIndent(m, "", "  ")
+	if err != nil {
+		return err
+	}
+	return f.WriteFile(manifestName, bytes.NewReader(append(b, '\n')), "")
 }
 
 // readManifest returns the key to file name map stored in rel. A missing or
@@ -292,37 +271,14 @@ func validManifestName(n string) bool {
 	return n != "" && n != "." && n != ".." && n != manifestName && !strings.ContainsAny(n, "/\\:\x00")
 }
 
-// writeManifest replaces the manifest in rel atomically.
-func (s *Store) writeManifest(rel string, m map[string]string) (err error) {
-	b, err := json.MarshalIndent(m, "", "  ")
-	if err != nil {
-		return err
-	}
-	tmp, tmpPath, err := s.createTemp(rel)
-	if err != nil {
-		return err
-	}
-	defer func() {
-		if err != nil {
-			tmp.Close()
-			_ = s.root.Remove(tmpPath)
-		}
-	}()
-	if _, err = tmp.Write(append(b, '\n')); err != nil {
-		return err
-	}
-	if err = tmp.Close(); err != nil {
-		return err
-	}
-	return s.root.Rename(tmpPath, filepath.Join(rel, manifestName))
-}
-
 // WriteFile stores r in the folder as name. The bytes are written to a temp
 // file and hashed on the way; the temp file replaces the final name atomically
 // only when the transfer completed and, if wantSum is set, the md5 matches. A
 // failure leaves nothing behind.
 func (f *Folder) WriteFile(name string, r io.Reader, wantSum string) (err error) {
-	tmp, tmpPath, err := f.s.createTemp(f.rel)
+	// The mode is 0o644 before the umask, like any file a program creates.
+	tmpPath := filepath.Join(f.rel, ".gotero-"+rand.Text()+".part")
+	tmp, err := f.s.root.OpenFile(tmpPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
 	if err != nil {
 		return err
 	}

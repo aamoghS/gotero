@@ -1,9 +1,11 @@
 package zotero
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"iter"
 	"maps"
 	"net/http"
@@ -35,12 +37,6 @@ type Page[T any] struct {
 	TotalResults        int // -1 when the server sent no Total-Results header
 	LastModifiedVersion int
 }
-
-func newList[T any](c *Client, path string, p *Params) List[T] {
-	return List[T]{c: c, path: path, params: p.values(), header: p.header()}
-}
-
-func failedList[T any](err error) List[T] { return List[T]{err: err} }
 
 // Page fetches a single page, honoring Limit and Start.
 func (l List[T]) Page(ctx context.Context) (Page[T], error) {
@@ -169,12 +165,18 @@ type rawPage struct {
 	body []byte
 }
 
+// fetchRaw sends r and reads the whole response. A body larger than the
+// client's limit is an error, so a hostile server cannot exhaust memory.
 func (c *Client) fetchRaw(ctx context.Context, r request) (rawPage, error) {
 	resp, err := c.do(ctx, r)
 	if err != nil {
 		return rawPage{}, err
 	}
-	b, err := resp.readBody()
+	defer resp.body.Close()
+	b, err := io.ReadAll(io.LimitReader(resp.body, c.maxBody+1))
+	if err == nil && int64(len(b)) > c.maxBody {
+		b, err = nil, fmt.Errorf("zotero: response body is larger than %d bytes", c.maxBody)
+	}
 	return rawPage{meta: resp.meta, body: b}, err
 }
 
@@ -261,10 +263,7 @@ func nextOffsets(next string) (start, limit int, err error) {
 	if start, err = strconv.Atoi(q.Get("start")); err != nil || start < 0 {
 		return 0, 0, fmt.Errorf("zotero: next link has no usable start")
 	}
-	if limit = atoiOr(q.Get("limit"), 0); limit < 0 {
-		limit = 0
-	}
-	return start, limit, nil
+	return start, max(atoiOr(q.Get("limit"), 0), 0), nil
 }
 
 // plannedStarts lists the start offsets of every page after first, which was
@@ -273,19 +272,10 @@ func nextOffsets(next string) (start, limit int, err error) {
 // server claims.
 func plannedStarts(first rawPage, cur int) (starts []int, step int, err error) {
 	next, limit, err := nextOffsets(first.Next)
-	if err != nil {
-		return nil, 0, err
+	if err != nil || next <= cur || next >= first.TotalResults {
+		return nil, 0, nil // no plan: following the link reports what is wrong with it
 	}
-	if next <= cur {
-		return nil, 0, fmt.Errorf("zotero: next link does not advance past start=%d", cur)
-	}
-	step = limit
-	if step == 0 {
-		step = next - cur
-	}
-	if step <= 0 || next >= first.TotalResults {
-		return nil, 0, nil
-	}
+	step = cmp.Or(limit, next-cur)
 	count := (first.TotalResults-next-1)/step + 1
 	if count >= maxPages {
 		return nil, 0, errTooManyPages
@@ -322,28 +312,17 @@ func fetchOrdered(ctx context.Context, concurrency, n int, fetch func(ctx contex
 			results[i] = make(chan result, 1)
 		}
 		window := make(chan struct{}, concurrency)
-		jobs := make(chan int)
-		for range min(concurrency, n) {
-			wg.Go(func() {
-				for i := range jobs {
-					page, err := fetch(ctx, i)
-					results[i] <- result{page, err}
-				}
-			})
-		}
 		wg.Go(func() {
-			defer close(jobs)
 			for i := range n {
 				select {
 				case window <- struct{}{}:
 				case <-ctx.Done():
 					return
 				}
-				select {
-				case jobs <- i:
-				case <-ctx.Done():
-					return
-				}
+				wg.Go(func() {
+					page, err := fetch(ctx, i)
+					results[i] <- result{page, err}
+				})
 			}
 		})
 

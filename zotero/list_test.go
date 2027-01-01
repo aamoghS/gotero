@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
-	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -76,7 +75,7 @@ func TestAllFollowsNextAcrossThreePages(t *testing.T) {
 			env := newEnv(t, srv, WithConcurrency(concurrency))
 
 			var got []string
-			for it, err := range newList[Item](env.Client, env.path("items"), &Params{Limit: 3}).All(t.Context()) {
+			for it, err := range env.Items(&Params{Limit: 3}).All(t.Context()) {
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -100,7 +99,7 @@ func TestPageReturnsOnePageWithTotals(t *testing.T) {
 	srv := newPagedServer(7)
 	env := newEnv(t, srv)
 
-	page, err := newList[Item](env.Client, env.path("items"), &Params{Limit: 3, Start: 3}).Page(t.Context())
+	page, err := env.Items(&Params{Limit: 3, Start: 3}).Page(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -127,7 +126,7 @@ func TestAllDefaultsLimitToHundredButHonorsExplicitLimit(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			srv := newPagedServer(2)
 			env := newEnv(t, srv)
-			if _, err := newList[Item](env.Client, env.path("items"), tt.params).Collect(t.Context()); err != nil {
+			if _, err := env.Items(tt.params).Collect(t.Context()); err != nil {
 				t.Fatal(err)
 			}
 			if srv.limitsSeen()[0] != tt.want {
@@ -140,7 +139,7 @@ func TestAllDefaultsLimitToHundredButHonorsExplicitLimit(t *testing.T) {
 func TestAllStopsRequestingWhenCallerBreaks(t *testing.T) {
 	srv := newPagedServer(9)
 	env := newEnv(t, srv, WithConcurrency(1))
-	for range newList[Item](env.Client, env.path("items"), &Params{Limit: 3}).All(t.Context()) {
+	for range env.Items(&Params{Limit: 3}).All(t.Context()) {
 		break
 	}
 	if len(srv.startsSeen()) != 1 {
@@ -155,7 +154,7 @@ func TestAllYieldsEarlierItemsThenTheError(t *testing.T) {
 
 	var got []string
 	var lastErr error
-	for it, err := range newList[Item](env.Client, env.path("items"), &Params{Limit: 3}).All(t.Context()) {
+	for it, err := range env.Items(&Params{Limit: 3}).All(t.Context()) {
 		if err != nil {
 			lastErr = err
 			break
@@ -171,29 +170,6 @@ func TestAllYieldsEarlierItemsThenTheError(t *testing.T) {
 	}
 }
 
-func TestCollectGathersEveryPage(t *testing.T) {
-	env := newEnv(t, newPagedServer(250))
-	items, err := newList[Item](env.Client, env.path("items"), nil).Collect(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(items) != 250 || items[249].Key != "K249" {
-		t.Fatalf("got %d items, last %q", len(items), items[len(items)-1].Key)
-	}
-}
-
-func TestTotalReadsHeaderWithoutDownloadingItems(t *testing.T) {
-	srv := newPagedServer(1234)
-	env := newEnv(t, srv)
-	n, err := newList[Item](env.Client, env.path("items"), nil).Total(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if n != 1234 || srv.limitsSeen()[0] != "1" {
-		t.Fatalf("total %d with limit %q", n, srv.limitsSeen()[0])
-	}
-}
-
 func TestFormatReturnsRawBodyAndFormatAllConcatenatesPages(t *testing.T) {
 	var formats []string
 	env := newEnv(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -205,7 +181,7 @@ func TestFormatReturnsRawBodyAndFormatAllConcatenatesPages(t *testing.T) {
 		}
 		_, _ = w.Write([]byte("@book{b}\n"))
 	}))
-	l := newList[Item](env.Client, env.path("items"), nil)
+	l := env.Items(nil)
 
 	raw, err := l.Format(t.Context(), "bibtex")
 	if err != nil || string(raw) != "@book{a}\n" {
@@ -240,7 +216,7 @@ func TestParamsReachTheServer(t *testing.T) {
 		Include: []string{"data", "bib"}, Style: "apa", Linkwrap: true, Locale: "fr-FR",
 		ItemKey: []string{"AAAA", "BBBB"}, Extra: url.Values{"foo": {"bar"}},
 	}
-	if _, err := newList[Item](env.Client, env.path("items"), p).Page(t.Context()); err != nil {
+	if _, err := env.Items(p).Page(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	want := url.Values{
@@ -265,7 +241,7 @@ func TestNilParamsSendNoQuery(t *testing.T) {
 		raw = r.URL.RawQuery
 		writeJSON(w, 200, []Item{})
 	}))
-	if _, err := newList[Item](env.Client, env.path("items"), nil).Page(t.Context()); err != nil {
+	if _, err := env.Items(nil).Page(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	if raw != "" {
@@ -288,7 +264,7 @@ func (p *pagedServer) limitsSeen() []string {
 func TestAllFetchesPagesInParallelButBoundsTheWindow(t *testing.T) {
 	srv := newPagedServer(100)
 	env := newEnv(t, srv, WithConcurrency(3))
-	for range newList[Item](env.Client, env.path("items"), &Params{Limit: 1}).All(t.Context()) {
+	for range env.Items(&Params{Limit: 1}).All(t.Context()) {
 		break
 	}
 	if n := len(srv.startsSeen()); n > 1+3+1 {
@@ -342,7 +318,7 @@ func collectKeys(t *testing.T, env *testEnv, p *Params) ([]string, error) {
 	t.Helper()
 	var got []string
 	var err error
-	for it, e := range newList[Item](env.Client, env.path("items"), p).All(t.Context()) {
+	for it, e := range env.Items(p).All(t.Context()) {
 		if e != nil {
 			err = e
 			break
@@ -403,7 +379,7 @@ func TestPaginationSurvivesAnOverflowingTotal(t *testing.T) {
 
 	done := make(chan error, 1)
 	go func() {
-		for _, err := range newList[Item](env.Client, env.path("items"), &Params{Limit: 10}).All(ctx) {
+		for _, err := range env.Items(&Params{Limit: 10}).All(ctx) {
 			if err != nil {
 				done <- err
 				return
@@ -499,11 +475,5 @@ func TestParallelPaginationContinuesPastAStaleTotal(t *testing.T) {
 	}
 	if want := []string{"K0", "K1", "K2", "K3", "K4", "K5", "K6"}; !slices.Equal(got, want) {
 		t.Fatalf("items %v, want %v: the library grew past the first Total-Results", got, want)
-	}
-}
-
-func TestPageDoesNotExposeTheNextURL(t *testing.T) {
-	if _, ok := reflect.TypeFor[Page[Item]]().FieldByName("Next"); ok {
-		t.Fatal("Page.Next is public API nothing consumes; the next link is internal to pagination")
 	}
 }

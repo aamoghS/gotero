@@ -7,8 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"net/url"
-	"strconv"
+	"regexp"
 )
 
 // Setting is one library setting, such as tagColors or lastPageIndex_u_ABCD2345.
@@ -22,17 +21,17 @@ type Setting struct {
 // ReadOption customises a single-object read, such as Setting.
 type ReadOption func(*readConfig)
 
-type readConfig struct{ ifModifiedSince, since int }
+type readConfig struct{ Params }
 
 // IfModifiedSince makes a read conditional on the data having changed after
 // version v (If-Modified-Since-Version), and fails it with ErrNotModified
 // otherwise. For Settings v is a library version, for Setting the setting's
 // version. It is the option form of Params.IfModifiedSinceVersion.
-func IfModifiedSince(v int) ReadOption { return func(c *readConfig) { c.ifModifiedSince = v } }
+func IfModifiedSince(v int) ReadOption { return func(c *readConfig) { c.IfModifiedSinceVersion = v } }
 
 // Since limits Settings to the settings changed after library version v
 // (the since query parameter). Setting refuses it.
-func Since(v int) ReadOption { return func(c *readConfig) { c.since = v } }
+func Since(v int) ReadOption { return func(c *readConfig) { c.Since = max(v, 0) } }
 
 func readOptions(opts []ReadOption) readConfig {
 	var cfg readConfig
@@ -42,26 +41,14 @@ func readOptions(opts []ReadOption) readConfig {
 	return cfg
 }
 
-func (cfg readConfig) header() http.Header {
-	if cfg.ifModifiedSince <= 0 {
-		return nil
-	}
-	return http.Header{"If-Modified-Since-Version": {strconv.Itoa(cfg.ifModifiedSince)}}
-}
+var settingKeyRE = regexp.MustCompile(`^[A-Za-z0-9_]+$`)
 
 // checkSettingKey accepts only keys made of letters, digits and underscores,
 // the form of every Zotero setting name. It matters most for DeleteSetting,
 // where the server splits settingKey on commas, so "a,tagColors" would also
 // delete tagColors.
 func checkSettingKey(key string) error {
-	ok := key != ""
-	for _, r := range key {
-		if r != '_' && (r < '0' || r > '9') && (r < 'A' || r > 'Z') && (r < 'a' || r > 'z') {
-			ok = false
-			break
-		}
-	}
-	if !ok {
+	if !settingKeyRE.MatchString(key) {
 		return fmt.Errorf("zotero: invalid setting key %q, want letters, digits and underscores", key)
 	}
 	return nil
@@ -72,12 +59,8 @@ func checkSettingKey(key string) error {
 // settings changed after that version.
 func (c *Client) Settings(ctx context.Context, opts ...ReadOption) (map[string]Setting, int, error) {
 	cfg := readOptions(opts)
-	var q url.Values
-	if cfg.since > 0 {
-		q = url.Values{"since": {strconv.Itoa(cfg.since)}}
-	}
 	var out map[string]Setting
-	m, err := c.doJSON(ctx, request{method: http.MethodGet, path: c.path("settings"), query: q, header: cfg.header()}, &out)
+	m, err := c.doJSON(ctx, request{method: http.MethodGet, path: c.path("settings"), query: cfg.values(), header: cfg.header()}, &out)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -93,7 +76,7 @@ func (c *Client) Setting(ctx context.Context, key string, opts ...ReadOption) (S
 		return Setting{}, err
 	}
 	cfg := readOptions(opts)
-	if cfg.since > 0 {
+	if cfg.Since > 0 {
 		return Setting{}, errors.New("zotero: Since applies to Settings, not Setting")
 	}
 	var s Setting

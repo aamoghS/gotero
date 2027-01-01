@@ -183,9 +183,6 @@ type uploadAuth struct {
 func mediaTypeOf(name string) (mediaType, charset string) {
 	const unknown = "application/octet-stream"
 	ct := mime.TypeByExtension(strings.ToLower(filepath.Ext(name)))
-	if ct == "" {
-		return unknown, ""
-	}
 	mt, params, err := mime.ParseMediaType(ct)
 	if err != nil {
 		return unknown, ""
@@ -193,24 +190,10 @@ func mediaTypeOf(name string) (mediaType, charset string) {
 	return mt, params["charset"]
 }
 
-// resolveURL makes raw absolute against the API base.
-func (c *Client) resolveURL(raw string) (string, error) {
-	ref, err := url.Parse(raw)
-	if err != nil {
-		return "", errors.New("upload URL is invalid")
-	}
-	base, err := url.Parse(c.base)
-	if err != nil {
-		return "", err
-	}
-	return base.ResolveReference(ref).String(), nil
-}
-
 // checkStorageURL refuses to send a file to a storage URL that is not https,
 // unless the client itself talks plain http (a proxy or a test server).
-func (c *Client) checkStorageURL(raw string) error {
-	u, err := url.Parse(raw)
-	if err != nil || u.Host == "" {
+func (c *Client) checkStorageURL(u *url.URL) error {
+	if u.Host == "" {
 		return errors.New("upload URL is invalid")
 	}
 	if u.Scheme == "https" || (u.Scheme == "http" && c.scheme == "http") {
@@ -245,16 +228,20 @@ func (c *Client) uploadFile(ctx context.Context, key string, f localFile) (uncha
 	}
 	// The local API answers with a path on itself, such as
 	// /api/local/uploads/<key>; zotero.org with an absolute storage URL.
-	target, err := c.resolveURL(auth.URL)
-	if err == nil {
-		err = c.checkStorageURL(target)
-	}
+	base, err := url.Parse(c.base)
 	if err != nil {
+		return false, err
+	}
+	target, err := base.Parse(auth.URL)
+	if err != nil {
+		return false, errors.New("zotero: authorize upload: upload URL is invalid")
+	}
+	if err := c.checkStorageURL(target); err != nil {
 		return false, fmt.Errorf("zotero: authorize upload: %w", err)
 	}
 
 	send := request{
-		method: http.MethodPost, rawURL: target,
+		method: http.MethodPost, rawURL: target.String(),
 		// A 307 or 308 sends the file again, so every target gets the same check.
 		checkRedirect: c.checkStorageURL,
 		header:        http.Header{"Content-Type": {auth.ContentType}},

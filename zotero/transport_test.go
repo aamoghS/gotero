@@ -162,13 +162,12 @@ func TestAPIKeyOnlyGoesToAPIHost(t *testing.T) {
 		http.Redirect(w, r, elsewhere.URL+"/blob", http.StatusFound)
 	}))
 
-	resp, err := env.do(t.Context(), request{method: "GET", path: "/start"})
+	resp, err := env.fetchRaw(t.Context(), request{method: "GET", path: "/start"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	body, _ := resp.readBody()
-	if string(body) != "blob" {
-		t.Fatalf("redirect was not followed, body %q", body)
+	if string(resp.body) != "blob" {
+		t.Fatalf("redirect was not followed, body %q", resp.body)
 	}
 	if apiKey != testKey || apiVersion != "3" {
 		t.Fatalf("API host got key %q version %q", apiKey, apiVersion)
@@ -298,7 +297,7 @@ func TestOversizedJSONBodiesAreRefused(t *testing.T) {
 	if _, err := env.getJSON(t.Context(), env.path("items"), nil, &out); err == nil || !strings.Contains(err.Error(), "larger than 100 bytes") {
 		t.Fatalf("getJSON err = %v, want a size error", err)
 	}
-	if _, err := newList[string](env.Client, env.path("items"), nil).Page(t.Context()); err == nil || !strings.Contains(err.Error(), "larger than 100 bytes") {
+	if _, err := listAt[string](env.Client, nil, "items").Page(t.Context()); err == nil || !strings.Contains(err.Error(), "larger than 100 bytes") {
 		t.Fatalf("Page err = %v, want a size error", err)
 	}
 

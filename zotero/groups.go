@@ -33,7 +33,7 @@ type GroupData struct {
 // Groups lists the groups the user belongs to. User libraries only.
 func (c *Client) Groups(p *Params) List[Group] {
 	if c.lib.Type != UserLibrary {
-		return failedList[Group](ErrNotUserLib)
+		return List[Group]{err: ErrNotUserLib}
 	}
 	return listAt[Group](c, p, "groups")
 }
@@ -73,7 +73,5 @@ func (c *Client) KeyInfo(ctx context.Context, key string) (KeyInfo, error) {
 	case !c.apiKey.Set():
 		return KeyInfo{}, errors.New("zotero: no API key to inspect")
 	}
-	var ki KeyInfo
-	_, err := c.getJSON(ctx, path, nil, &ki)
-	return ki, err
+	return getAs[KeyInfo](ctx, c, path, nil)
 }

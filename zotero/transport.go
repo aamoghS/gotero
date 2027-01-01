@@ -55,9 +55,7 @@ type authTransport struct {
 
 func (t *authTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	r := req.Clone(req.Context())
-	if r.Header.Get("User-Agent") == "" {
-		r.Header.Set("User-Agent", t.userAgent)
-	}
+	r.Header.Set("User-Agent", t.userAgent)
 	if r.URL.Host == t.host && r.URL.Scheme == t.scheme {
 		r.Header.Set("Zotero-API-Version", apiVersion)
 		lw, isLocalWrite := r.Context().Value(localWriteKey{}).(localWriteInfo)
@@ -104,7 +102,7 @@ type request struct {
 	noFollow bool
 	// checkRedirect, when set, can refuse a redirect target before anything is
 	// sent to it. The client's own redirect policy still applies after it.
-	checkRedirect func(target string) error
+	checkRedirect func(target *url.URL) error
 	// keyless sends a local-mode write without any local key. Only
 	// AuthorizeLocal, which asks for one, sets it.
 	keyless bool
@@ -133,7 +131,6 @@ type response struct {
 	body   io.ReadCloser
 	status int
 	header http.Header
-	limit  int64 // largest body readBody accepts
 }
 
 func bytesBody(b []byte) func() (io.ReadCloser, error) {
@@ -141,13 +138,11 @@ func bytesBody(b []byte) func() (io.ReadCloser, error) {
 }
 
 func (c *Client) path(parts ...string) string {
-	var sb strings.Builder
-	sb.WriteString(c.lib.prefix())
-	for _, p := range parts {
-		sb.WriteByte('/')
-		sb.WriteString(url.PathEscape(p))
+	p := c.lib.prefix()
+	for _, part := range parts {
+		p += "/" + url.PathEscape(part)
 	}
-	return sb.String()
+	return p
 }
 
 // checkKeys rejects a key that cannot name one object in a request path: an
@@ -280,7 +275,7 @@ func (c *Client) do(ctx context.Context, r request) (*response, error) {
 			cp := *hc
 			next := cp.CheckRedirect
 			cp.CheckRedirect = func(req *http.Request, via []*http.Request) error {
-				if err := r.checkRedirect(req.URL.String()); err != nil {
+				if err := r.checkRedirect(req.URL); err != nil {
 					return err
 				}
 				if next != nil {
@@ -322,7 +317,7 @@ func (c *Client) do(ctx context.Context, r request) (*response, error) {
 			}
 			return nil, &APIError{StatusCode: resp.StatusCode, Method: r.method, URL: shown, Body: strings.TrimSpace(string(b))}
 		}
-		return &response{meta: parseMeta(resp.Header, u), body: resp.Body, status: resp.StatusCode, header: resp.Header, limit: c.maxBody}, nil
+		return &response{meta: parseMeta(resp.Header, u), body: resp.Body, status: resp.StatusCode, header: resp.Header}, nil
 	}
 }
 
@@ -362,70 +357,36 @@ func parseWait(v string) (time.Duration, bool) {
 }
 
 func parseMeta(h http.Header, from *url.URL) meta {
-	m := meta{TotalResults: -1}
-	if v, err := strconv.Atoi(h.Get("Last-Modified-Version")); err == nil {
-		m.LastModifiedVersion = v
-	}
-	if v, err := strconv.Atoi(h.Get("Total-Results")); err == nil {
-		m.TotalResults = v
-	}
-	if next := parseLinks(strings.Join(h.Values("Link"), ","))["next"]; next != "" {
-		if ref, err := from.Parse(next); err == nil {
+	m := meta{LastModifiedVersion: atoiOr(h.Get("Last-Modified-Version"), 0), TotalResults: atoiOr(h.Get("Total-Results"), -1)}
+	if next := nextLinkRE.FindStringSubmatch(strings.Join(h.Values("Link"), ",")); next != nil {
+		if ref, err := from.Parse(next[1]); err == nil {
 			m.Next = ref.String()
 		}
 	}
 	return m
 }
 
-// readBody reads and closes the response body. A body larger than the client's
-// limit is an error, so a hostile server cannot exhaust memory.
-func (r *response) readBody() ([]byte, error) {
-	defer r.body.Close()
-	b, err := io.ReadAll(io.LimitReader(r.body, r.limit+1))
-	if err == nil && int64(len(b)) > r.limit {
-		return nil, fmt.Errorf("zotero: response body is larger than %d bytes", r.limit)
-	}
-	return b, err
-}
-
 // doJSON sends r and decodes a JSON response into out. A nil out discards
 // the body.
 func (c *Client) doJSON(ctx context.Context, r request, out any) (meta, error) {
-	resp, err := c.do(ctx, r)
+	raw, err := c.fetchRaw(ctx, r)
 	if err != nil {
 		return meta{}, err
 	}
-	b, err := resp.readBody()
-	if err != nil {
-		return meta{}, err
-	}
-	if out != nil && len(b) > 0 {
-		if err := json.Unmarshal(b, out); err != nil {
+	if out != nil && len(raw.body) > 0 {
+		if err := json.Unmarshal(raw.body, out); err != nil {
 			return meta{}, fmt.Errorf("zotero: decode %s %s: %w", r.method, redactKeyPath(r.path), err)
 		}
 	}
-	return resp.meta, nil
+	return raw.meta, nil
 }
 
 func (c *Client) getJSON(ctx context.Context, path string, q url.Values, out any) (meta, error) {
 	return c.doJSON(ctx, request{method: http.MethodGet, path: path, query: q}, out)
 }
 
-var (
-	linkRE = regexp.MustCompile(`<([^>]*)>([^<]*)`)
-	relRE  = regexp.MustCompile(`rel="?([^";,\s]+)"?`)
-)
-
-// parseLinks maps rel values to URLs from a Link header.
-func parseLinks(header string) map[string]string {
-	out := map[string]string{}
-	for _, m := range linkRE.FindAllStringSubmatch(header, -1) {
-		if r := relRE.FindStringSubmatch(m[2]); r != nil {
-			out[r[1]] = m[1]
-		}
-	}
-	return out
-}
+// nextLinkRE finds the rel="next" URL of a Link header.
+var nextLinkRE = regexp.MustCompile(`<([^>]*)>[^<]*rel="?next(?:[";,\s]|$)`)
 
 var keyPathRE = regexp.MustCompile(`/keys/([^/?#]+)`)
 

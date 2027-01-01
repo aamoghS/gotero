@@ -7,7 +7,6 @@ import (
 	"maps"
 	"reflect"
 	"slices"
-	"strings"
 	"sync"
 
 	"github.com/aamoghS/gotero/v3/internal/jsonobj"
@@ -116,10 +115,9 @@ func (d *ItemData) Clear(name string) {
 		d.Fields = withKey(d.Fields, name, emptyLike(d.Fields[name]))
 		return
 	}
-	v := reflect.ValueOf(d).Elem()
-	for i := range v.NumField() {
-		if key, _, _ := strings.Cut(v.Type().Field(i).Tag.Get("json"), ","); key == name {
-			v.Field(i).SetZero()
+	for f, v := range reflect.ValueOf(d).Elem().Fields() {
+		if jsonobj.FieldKey(f) == name {
+			v.SetZero()
 		}
 	}
 	d.seen = withKey(d.seen, name, struct{}{})

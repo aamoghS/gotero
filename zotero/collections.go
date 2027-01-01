@@ -24,9 +24,6 @@ func (c *Client) CollectionsTop(p *Params) List[Collection] {
 
 // CollectionsSub lists the direct subcollections of a collection.
 func (c *Client) CollectionsSub(key string, p *Params) List[Collection] {
-	if err := checkKeys(key); err != nil {
-		return failedList[Collection](err)
-	}
 	return listAt[Collection](c, p, "collections", key, "collections")
 }
 
@@ -63,72 +60,46 @@ func (c *Client) AllCollections(ctx context.Context, root string) ([]*Collection
 		return nil, err
 	}
 	nodes := make(map[string]*CollectionNode, len(all))
+	kids := map[string][]*CollectionNode{} // by parent key, "" for the top level
 	for _, col := range all {
-		if _, dup := nodes[col.Key]; !dup {
-			nodes[col.Key] = &CollectionNode{Collection: col}
-		}
-	}
-	var top []*CollectionNode
-	kids := map[string][]*CollectionNode{}
-	for key, n := range nodes {
-		switch parent := string(n.Data.ParentCollection); {
-		case parent == "":
-			top = append(top, n)
-		case parent != key && nodes[parent] != nil:
+		if nodes[col.Key] == nil {
+			n := &CollectionNode{Collection: col}
+			nodes[col.Key] = n
+			parent := string(col.Data.ParentCollection)
 			kids[parent] = append(kids[parent], n)
 		}
 	}
-	sortNodes(top)
-
-	linked := map[string]bool{}
-	var link func(n *CollectionNode)
-	link = func(n *CollectionNode) {
-		linked[n.Key] = true
-		sortNodes(kids[n.Key])
-		for _, k := range kids[n.Key] {
-			if !linked[k.Key] {
-				n.Children = append(n.Children, k)
-				link(k)
-			}
-		}
-	}
-	if root == "" {
-		for _, n := range top {
-			link(n)
-		}
-		return top, nil
-	}
-	r, ok := nodes[root]
-	if !ok {
+	if root != "" && nodes[root] == nil {
 		return nil, fmt.Errorf("%w: collection %q", ErrNotFound, root)
 	}
-	link(r)
-	return r.Children, nil
-}
 
-func sortNodes(ns []*CollectionNode) {
-	slices.SortStableFunc(ns, func(a, b *CollectionNode) int {
-		return cmp.Compare(strings.ToLower(a.Data.Name), strings.ToLower(b.Data.Name))
-	})
+	linked := map[string]bool{}
+	var below func(key string) []*CollectionNode
+	below = func(key string) []*CollectionNode {
+		linked[key] = true
+		slices.SortStableFunc(kids[key], func(a, b *CollectionNode) int {
+			return strings.Compare(strings.ToLower(a.Data.Name), strings.ToLower(b.Data.Name))
+		})
+		var out []*CollectionNode
+		for _, n := range kids[key] {
+			if !linked[n.Key] {
+				n.Children = below(n.Key)
+				out = append(out, n)
+			}
+		}
+		return out
+	}
+	return below(root), nil
 }
 
 // CreateCollections creates collections, 50 per request, with write tokens.
 func (c *Client) CreateCollections(ctx context.Context, cols []CollectionData, opts ...WriteOption) (WriteResult, error) {
-	objs, err := marshalAll(cols)
-	if err != nil {
-		return WriteResult{}, err
-	}
-	return c.writeObjects(ctx, c.path("collections"), objs, writeVersion(opts), true)
+	return writeObjects(ctx, c, c.path("collections"), cols, opts, true)
 }
 
 func collectionWithIdentity(col Collection) CollectionData {
 	d := col.Data
-	if d.Key == "" {
-		d.Key = col.Key
-	}
-	if d.Version == 0 {
-		d.Version = col.Version
-	}
+	d.Key, d.Version = cmp.Or(d.Key, col.Key), cmp.Or(d.Version, col.Version)
 	return d
 }
 
@@ -189,10 +160,7 @@ func (c *Client) AddToCollection(ctx context.Context, collectionKey string, item
 // left alone.
 func (c *Client) RemoveFromCollection(ctx context.Context, collectionKey string, items []Item, opts ...WriteOption) (WriteResult, error) {
 	return c.patchItems(ctx, items, opts, func(it Item) (map[string]any, bool) {
-		if !slices.Contains(it.Data.Collections, collectionKey) {
-			return nil, false
-		}
 		kept := slices.DeleteFunc(slices.Clone(it.Data.Collections), func(k string) bool { return k == collectionKey })
-		return map[string]any{"collections": kept}, true
+		return map[string]any{"collections": kept}, len(kept) != len(it.Data.Collections)
 	})
 }

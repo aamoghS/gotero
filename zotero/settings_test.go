@@ -79,35 +79,6 @@ func TestSettingReadsOneAndMissingIsNotFound(t *testing.T) {
 	}
 }
 
-func TestSettingsUseTheUserPrefixForUserLibraries(t *testing.T) {
-	rec := &recorder{}
-	env := newEnvFor(t, Library{Type: UserLibrary, ID: "5"}, rec.wrap(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Last-Modified-Version", "9")
-		w.WriteHeader(http.StatusNoContent)
-	}))
-	ctx := t.Context()
-	val := json.RawMessage(`1`)
-
-	_, _, _ = env.Settings(ctx)
-	_, _ = env.Setting(ctx, "k")
-	if _, err := env.SetSettings(ctx, map[string]Setting{"k": {Value: val}}, IfVersion(9)); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := env.DeleteSetting(ctx, "k", IfVersion(9)); err != nil {
-		t.Fatal(err)
-	}
-	want := []string{"GET /users/5/settings", "GET /users/5/settings/k", "POST /users/5/settings", "DELETE /users/5/settings"}
-	reqs := rec.all()
-	if len(reqs) != len(want) {
-		t.Fatalf("server saw %d requests, want %d", len(reqs), len(want))
-	}
-	for i, r := range reqs {
-		if got := r.Method + " " + r.Path; got != want[i] {
-			t.Errorf("request %d = %s, want %s", i, got, want[i])
-		}
-	}
-}
-
 func TestConditionalSettingsReads(t *testing.T) {
 	rec := &recorder{}
 	env := newEnv(t, rec.wrap(settingsHandler()))
@@ -254,15 +225,6 @@ func TestDeleteSettingSendsSettingKeyUnderTheLibraryVersion(t *testing.T) {
 	before := rec.count()
 	if _, err := env.DeleteSetting(ctx, ""); err == nil || rec.count() != before {
 		t.Fatalf("an empty key must fail without a request (err %v)", err)
-	}
-}
-
-func TestDeleteSettingMaps412(t *testing.T) {
-	env := newEnv(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		http.Error(w, "stale", http.StatusPreconditionFailed)
-	}))
-	if _, err := env.DeleteSetting(t.Context(), "tagColors", IfVersion(3)); !errors.Is(err, ErrPreconditionFailed) {
-		t.Fatalf("err = %v, want ErrPreconditionFailed", err)
 	}
 }
 

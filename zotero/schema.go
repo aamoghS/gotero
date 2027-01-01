@@ -23,7 +23,7 @@ type CreatorTypeInfo struct {
 	Localized   string `json:"localized"`
 }
 
-func schemaGet[T any](ctx context.Context, c *Client, path string, q url.Values) (T, error) {
+func getAs[T any](ctx context.Context, c *Client, path string, q url.Values) (T, error) {
 	var out T
 	_, err := c.getJSON(ctx, path, q, &out)
 	return out, err
@@ -31,27 +31,27 @@ func schemaGet[T any](ctx context.Context, c *Client, path string, q url.Values)
 
 // ItemTypes lists every item type.
 func (c *Client) ItemTypes(ctx context.Context) ([]ItemTypeInfo, error) {
-	return schemaGet[[]ItemTypeInfo](ctx, c, "/itemTypes", nil)
+	return getAs[[]ItemTypeInfo](ctx, c, "/itemTypes", nil)
 }
 
 // ItemFields lists every item field.
 func (c *Client) ItemFields(ctx context.Context) ([]FieldInfo, error) {
-	return schemaGet[[]FieldInfo](ctx, c, "/itemFields", nil)
+	return getAs[[]FieldInfo](ctx, c, "/itemFields", nil)
 }
 
 // ItemTypeFields lists the valid fields of an item type.
 func (c *Client) ItemTypeFields(ctx context.Context, itemType string) ([]FieldInfo, error) {
-	return schemaGet[[]FieldInfo](ctx, c, "/itemTypeFields", url.Values{"itemType": {itemType}})
+	return getAs[[]FieldInfo](ctx, c, "/itemTypeFields", url.Values{"itemType": {itemType}})
 }
 
 // ItemCreatorTypes lists the valid creator types of an item type.
 func (c *Client) ItemCreatorTypes(ctx context.Context, itemType string) ([]CreatorTypeInfo, error) {
-	return schemaGet[[]CreatorTypeInfo](ctx, c, "/itemTypeCreatorTypes", url.Values{"itemType": {itemType}})
+	return getAs[[]CreatorTypeInfo](ctx, c, "/itemTypeCreatorTypes", url.Values{"itemType": {itemType}})
 }
 
 // CreatorFields lists the fields a creator can have.
 func (c *Client) CreatorFields(ctx context.Context) ([]FieldInfo, error) {
-	return schemaGet[[]FieldInfo](ctx, c, "/creatorFields", nil)
+	return getAs[[]FieldInfo](ctx, c, "/creatorFields", nil)
 }
 
 // ItemTemplate returns an empty item of the given type. linkMode applies to
@@ -62,5 +62,5 @@ func (c *Client) ItemTemplate(ctx context.Context, itemType, linkMode string) (I
 	if linkMode != "" {
 		q.Set("linkMode", linkMode)
 	}
-	return schemaGet[ItemData](ctx, c, "/items/new", q)
+	return getAs[ItemData](ctx, c, "/items/new", q)
 }
