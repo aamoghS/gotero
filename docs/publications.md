@@ -115,9 +115,10 @@ ORCID gets your iD or your name. doi.org and the services it forwards to get the
 ## From Go
 
 ```go
+var known []string // rep.Known of the last run, empty the first time
 rep, err := c.SyncPublications(ctx, gotero.PublicationOptions{
 	ORCID: "0000-0002-1825-0097",
-	Known: known, // rep.Known of the last run
+	Known: known,
 })
 ```
 
