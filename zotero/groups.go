@@ -40,10 +40,12 @@ func (c *Client) Groups(p *Params) List[Group] {
 
 // KeyInfo describes an API key and what it may access.
 type KeyInfo struct {
-	Key      string    `json:"key"`
-	UserID   int       `json:"userID"`
-	Username string    `json:"username"`
-	Access   KeyAccess `json:"access"`
+	Key      string `json:"key"`
+	UserID   int    `json:"userID"`
+	Username string `json:"username"`
+	// DisplayName is the account's real name, and is often empty.
+	DisplayName string    `json:"displayName"`
+	Access      KeyAccess `json:"access"`
 }
 
 // KeyAccess is the permission set of an API key.
