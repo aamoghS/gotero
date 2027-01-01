@@ -1,0 +1,47 @@
+.gotero-fields {
+	display: grid;
+	grid-template-columns: max-content 1fr;
+	align-items: center;
+	gap: 6px 8px;
+}
+
+.gotero-wide {
+	grid-column: 2;
+}
+
+#gotero-pane input[type="text"] {
+	min-width: 0;
+}
+
+#gotero-orcid-input {
+	width: 20ch;
+}
+
+#gotero-given-input,
+#gotero-surname-input {
+	flex: 1;
+	width: 10ch;
+}
+
+#gotero-matches {
+	height: 11em;
+}
+
+#gotero-matches richlistitem {
+	display: flex;
+	flex-direction: column;
+	align-items: flex-start;
+	padding: 4px 8px;
+}
+
+#gotero-matches .gotero-detail {
+	opacity: 0.7;
+}
+
+#gotero-problem {
+	color: var(--accent-red, #db2c3a);
+}
+
+#gotero-problem[value=""] {
+	display: none;
+}

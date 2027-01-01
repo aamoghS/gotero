@@ -1,0 +1,52 @@
+<vbox id="gotero-pane" class="main-section">
+	<linkset>
+		<html:link rel="localization" href="gotero.ftl"/>
+	</linkset>
+	<groupbox>
+		<html:div class="gotero-fields">
+			<label id="gotero-orcid-label" data-l10n-id="gotero-orcid" control="gotero-orcid-input"/>
+			<hbox align="center">
+				<html:input type="text" id="gotero-orcid-input" aria-labelledby="gotero-orcid-label" preference="extensions.gotero.orcid" spellcheck="false"/>
+				<button id="gotero-find-button" data-l10n-id="gotero-find" native="true"/>
+			</hbox>
+
+			<vbox id="gotero-find" class="gotero-wide" hidden="true">
+				<hbox align="center">
+					<label id="gotero-given-label" data-l10n-id="gotero-given" control="gotero-given-input"/>
+					<html:input type="text" id="gotero-given-input" aria-labelledby="gotero-given-label"/>
+					<label id="gotero-surname-label" data-l10n-id="gotero-family" control="gotero-surname-input"/>
+					<html:input type="text" id="gotero-surname-input" aria-labelledby="gotero-surname-label"/>
+					<button id="gotero-search" data-l10n-id="gotero-search" native="true"/>
+				</hbox>
+				<label id="gotero-find-status"/>
+				<richlistbox id="gotero-matches" hidden="true"/>
+				<hbox pack="end">
+					<button id="gotero-use" data-l10n-id="gotero-use" native="true" disabled="true"/>
+					<button id="gotero-cancel" data-l10n-id="gotero-cancel" native="true"/>
+				</hbox>
+			</vbox>
+
+			<label id="gotero-page-label" data-l10n-id="gotero-page" control="gotero-page-input"/>
+			<html:input type="text" id="gotero-page-input" aria-labelledby="gotero-page-label" preference="extensions.gotero.pageURL" spellcheck="false"/>
+			<label id="gotero-family-label" data-l10n-id="gotero-family" control="gotero-family-input"/>
+			<html:input type="text" id="gotero-family-input" aria-labelledby="gotero-family-label" preference="extensions.gotero.familyName"/>
+		</html:div>
+		<label id="gotero-problem"/>
+	</groupbox>
+	<groupbox>
+		<hbox align="center">
+			<checkbox id="gotero-auto" data-l10n-id="gotero-auto" preference="extensions.gotero.auto" native="true"/>
+			<menulist id="gotero-interval" aria-labelledby="gotero-auto" preference="extensions.gotero.intervalHours" native="true">
+				<menupopup>
+					<menuitem value="24" data-l10n-id="gotero-daily"/>
+					<menuitem value="168" data-l10n-id="gotero-weekly"/>
+					<menuitem value="720" data-l10n-id="gotero-monthly"/>
+				</menupopup>
+			</menulist>
+		</hbox>
+		<hbox align="center">
+			<button id="gotero-sync" data-l10n-id="gotero-sync-now" native="true"/>
+			<label id="gotero-last"/>
+		</hbox>
+	</groupbox>
+</vbox>

@@ -1,0 +1,35 @@
+window {
+	min-width: 600px;
+}
+
+dialog {
+	padding: 16px;
+}
+
+#gotero-title {
+	font-size: 1.2em;
+	font-weight: 600;
+}
+
+/* A fixed height scrolls long lists and keeps the buttons in the window. */
+#gotero-list {
+	height: 280px;
+	margin-block: 10px;
+}
+
+#gotero-list richlistitem {
+	display: block;
+	padding: 5px 8px;
+}
+
+#gotero-list description {
+	margin: 0;
+}
+
+.gotero-detail {
+	opacity: 0.7;
+}
+
+#gotero-note:empty {
+	display: none;
+}

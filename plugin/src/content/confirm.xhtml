@@ -1,0 +1,23 @@
+<?xml version="1.0"?>
+<?xml-stylesheet href="chrome://global/skin/" type="text/css"?>
+<?xml-stylesheet href="chrome://zotero/skin/zotero.css" type="text/css"?>
+<?xml-stylesheet href="chrome://zotero-platform/content/zotero.css" type="text/css"?>
+<?xml-stylesheet href="chrome://gotero/content/confirm.css" type="text/css"?>
+
+<window
+	xmlns="http://www.mozilla.org/keymaster/gatekeeper/there.is.only.xul"
+	xmlns:html="http://www.w3.org/1999/xhtml"
+	windowtype="gotero:confirm"
+	data-l10n-id="gotero-confirm-window"
+>
+	<linkset>
+		<html:link rel="localization" href="gotero.ftl"/>
+	</linkset>
+	<dialog id="gotero-confirm" buttons="accept,cancel">
+		<label id="gotero-title"/>
+		<description data-l10n-id="gotero-public"/>
+		<richlistbox id="gotero-list"/>
+		<label id="gotero-note"/>
+	</dialog>
+	<script src="chrome://gotero/content/confirm.js"/>
+</window>

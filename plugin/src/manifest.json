@@ -1,0 +1,19 @@
+{
+	"manifest_version": 2,
+	"name": "gotero",
+	"version": "3.2.2",
+	"description": "Add your papers to My Publications",
+	"homepage_url": "https://aamoghs.github.io/gotero/",
+	"icons": {
+		"48": "icon.svg",
+		"96": "icon.svg"
+	},
+	"applications": {
+		"zotero": {
+			"id": "gotero@aamoghs.github.io",
+			"update_url": "https://aamoghs.github.io/gotero/updates.json",
+			"strict_min_version": "11.0",
+			"strict_max_version": "11.*"
+		}
+	}
+}
