@@ -21,7 +21,7 @@ The [plugin page](../docs/plugin.md) has the details.
 
 ## Build
 
-You need Bun.
+You need Bun and a git checkout.
 
 ```sh
 bun test

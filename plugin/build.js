@@ -1,11 +1,14 @@
 // Zip src/ into dist/gotero.xpi. Entries are stored, sorted and dated 1980-01-01,
 // so the same source always gives the same bytes. Also writes dist/updates.json,
-// which Zotero reads from the latest GitHub release. Run: bun build.js
-import { Glob } from 'bun'
+// which Zotero reads from the latest GitHub release. Refuses to pack a file git
+// does not track. Run: bun build.js
+import { $, Glob } from 'bun'
 import { join } from 'node:path'
 
 const src = join(import.meta.dir, 'src')
 const names = [...new Glob('**/*').scanSync({ cwd: src })].map((name) => name.replaceAll('\\', '/')).sort()
+const tracked = new Set((await $`git ls-files -z`.cwd(src).text()).split('\0'))
+for (const name of names) if (!tracked.has(name)) throw new Error(`Not tracked by git: ${name}`)
 
 const u16 = (n) => [n & 255, (n >> 8) & 255]
 const u32 = (n) => [...u16(n & 0xffff), ...u16(n >>> 16)]
