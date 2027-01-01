@@ -97,9 +97,12 @@ func (c *Client) UploadAttachments(ctx context.Context, paths []string, parentKe
 		return res, nil
 	}
 
-	tpl, err := c.ItemTemplate(ctx, "attachment", "imported_file")
-	if err != nil {
-		return res, fmt.Errorf("zotero: fetch attachment template: %w", err)
+	tpl := ItemData{ItemType: "attachment", LinkMode: "imported_file"}
+	if !c.local { // Zotero desktop does not serve item templates
+		var err error
+		if tpl, err = c.ItemTemplate(ctx, "attachment", "imported_file"); err != nil {
+			return res, fmt.Errorf("zotero: fetch attachment template: %w", err)
+		}
 	}
 	datas := make([]ItemData, len(files))
 	for i, f := range files {

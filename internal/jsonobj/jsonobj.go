@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"maps"
 	"reflect"
+	"slices"
 	"strings"
 )
 
@@ -86,7 +87,44 @@ func EncodeObject[P any](typed P, extra map[string]json.RawMessage, seen map[str
 			obj[k] = v
 		}
 	}
-	return json.Marshal(obj)
+	return marshalInOrder(obj, reflect.TypeFor[P]())
+}
+
+// marshalInOrder writes the fields of struct type t in their declared order,
+// then the other keys sorted. Zotero desktop applies fields as they arrive, so
+// linkMode has to come before filename.
+func marshalInOrder(obj map[string]json.RawMessage, t reflect.Type) ([]byte, error) {
+	keys := make([]string, 0, len(obj))
+	rest := maps.Clone(obj)
+	for f := range t.Fields() {
+		name, _, _ := strings.Cut(f.Tag.Get("json"), ",")
+		if _, ok := rest[name]; ok {
+			keys = append(keys, name)
+			delete(rest, name)
+		}
+	}
+	keys = append(keys, slices.Sorted(maps.Keys(rest))...)
+
+	var buf bytes.Buffer
+	buf.WriteByte('{')
+	for i, k := range keys {
+		if i > 0 {
+			buf.WriteByte(',')
+		}
+		name, err := json.Marshal(k)
+		if err != nil {
+			return nil, err
+		}
+		value, err := json.Marshal(obj[k]) // checks raw values from the caller
+		if err != nil {
+			return nil, err
+		}
+		buf.Write(name)
+		buf.WriteByte(':')
+		buf.Write(value)
+	}
+	buf.WriteByte('}')
+	return buf.Bytes(), nil
 }
 
 // emptyValues maps the JSON key of each slice or map field of struct type t to

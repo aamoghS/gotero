@@ -334,3 +334,34 @@ func TestCreatorWritesBothNameFieldsUnlessItIsASingleFieldName(t *testing.T) {
 		})
 	}
 }
+
+// Zotero desktop applies fields in the order they arrive and refuses a
+// filename or path that comes before linkMode.
+func TestItemDataIsSentWithLinkModeBeforeFilenameAndPath(t *testing.T) {
+	d := ItemData{ItemType: "attachment", LinkMode: "linked_file", ContentType: "application/pdf", Filename: "a.pdf"}
+	if err := d.SetField("path", "C:/a.pdf"); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.SetField("charset", "utf-8"); err != nil {
+		t.Fatal(err)
+	}
+	b, err := json.Marshal(d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `{"itemType":"attachment","linkMode":"linked_file","contentType":"application/pdf","filename":"a.pdf","charset":"utf-8","path":"C:/a.pdf"}`
+	if string(b) != want {
+		t.Fatalf("got  %s\nwant %s", b, want)
+	}
+}
+
+func TestRawFieldValuesAreCheckedWhenWritten(t *testing.T) {
+	b, err := json.Marshal(ItemData{ItemType: "book", Fields: map[string]json.RawMessage{"extra": nil}})
+	if err != nil || string(b) != `{"itemType":"book","extra":null}` {
+		t.Fatalf("nil value: %s, %v", b, err)
+	}
+	bad := ItemData{ItemType: "book", Fields: map[string]json.RawMessage{"extra": json.RawMessage(`"a","itemType":"note"`)}}
+	if b, err := json.Marshal(bad); err == nil {
+		t.Fatalf("malformed value was written: %s", b)
+	}
+}
