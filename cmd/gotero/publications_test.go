@@ -62,6 +62,20 @@ func TestPublicationsSyncSavesTheSource(t *testing.T) {
 	}
 }
 
+// The preview names the author of the item that would become public.
+func TestPublicationsSyncShowsTheFirstAuthor(t *testing.T) {
+	writeConfig(t, useConfig(t), signedIn)
+	z := serveZotero(t)
+	z.top = []any{map[string]any{"key": "AAAA1111", "version": 1, "data": map[string]any{"key": "AAAA1111", "itemType": "report", "title": "First", "date": "2021",
+		"creators": []any{map[string]any{"creatorType": "author", "firstName": "Jane" + evil, "lastName": "Doe"}}}}}
+	serveSources(t, "First")
+	code, out, errs := runCLI(t, "publications", "sync", "-orcid", testORCID, "-author", "Doe", "-dry-run")
+	if code != 0 || !strings.Contains(out, `would mark: First (Jane\x1b]52`) || !strings.Contains(out, " Doe, 2021)") {
+		t.Fatalf("exit %d: %q %s", code, out, errs)
+	}
+	assertTerminalSafe(t, "preview", out+errs)
+}
+
 func TestPublicationsSyncExitsNonZeroWhenAPaperFails(t *testing.T) {
 	path := useConfig(t)
 	writeConfig(t, path, signedIn)

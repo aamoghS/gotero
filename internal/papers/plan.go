@@ -16,6 +16,7 @@ const (
 	Trashed                // in the trash
 	Mark                   // in the library, outside My Publications
 	Add                    // not in the library
+	Unsure                 // an entry has its title, and nothing says whether it is the paper
 )
 
 type entry struct {
@@ -55,10 +56,24 @@ func (p *Plan) InTrash(id ID) { p.trash = append(p.trash, id) }
 
 // Decide says what the paper needs. i is its library entry, or -1. A Present
 // entry is settled by the call, so the next listing of it is Merged.
-func (p *Plan) Decide(id ID) (v Verdict, i int) {
+//
+// An entry outside My Publications that shares only the title may be someone
+// else's paper, and marking it would make it public. byAuthor says whether
+// entry j is by an author of the paper; known is false when it cannot tell.
+func (p *Plan) Decide(id ID, byAuthor func(j int) (same, known bool)) (v Verdict, i int) {
 	i = -1
+	unsure := false
 	for j, e := range p.library {
-		if e.id.Same(id) && (i < 0 || e.published && !p.library[i].published) {
+		if !e.id.Same(id) {
+			continue
+		}
+		if !e.published && !e.id.sharesDOI(id) {
+			if same, known := byAuthor(j); !same {
+				unsure = unsure || !known
+				continue
+			}
+		}
+		if i < 0 || e.published && !p.library[i].published {
 			i = j
 		}
 	}
@@ -79,6 +94,8 @@ func (p *Plan) Decide(id ID) (v Verdict, i int) {
 		return Removed, i
 	case i >= 0:
 		return Mark, i
+	case unsure:
+		return Unsure, i
 	}
 	return Add, i
 }

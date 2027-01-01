@@ -52,6 +52,18 @@ func (m Meta) HasCreator(family string) bool {
 	})
 }
 
+// SharesCreator reports whether o names a creator of m by family name. A name
+// written as one without a comma, such as a group's, is compared whole.
+func (m Meta) SharesCreator(o Meta) bool {
+	return slices.ContainsFunc(o.Creators, func(c Creator) bool {
+		family := c.Last
+		if c.Name != "" {
+			family, _, _ = strings.Cut(c.Name, ",")
+		}
+		return m.HasCreator(family)
+	})
+}
+
 // Merge folds works that are the same paper into one. The record that says
 // most is kept, and of two that were looked up, the published version.
 func Merge(works []Work) []Work {

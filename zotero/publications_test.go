@@ -139,6 +139,15 @@ func libraryItem(key string, version int, data map[string]any) any {
 	return map[string]any{"key": key, "version": version, "data": d}
 }
 
+// by is the creators of a library item with these family names.
+func by(family ...string) []any {
+	out := []any{}
+	for _, f := range family {
+		out = append(out, map[string]any{"creatorType": "author", "firstName": "A", "lastName": f})
+	}
+	return out
+}
+
 func syncEnv(t *testing.T, z *fakeZotero, opts ...Option) *testEnv {
 	t.Helper()
 	return newEnvFor(t, Library{Type: UserLibrary, ID: "7"}, z, opts...)
@@ -179,14 +188,14 @@ func TestSyncPublicationsAddsMarksAndSkips(t *testing.T) {
 		top: []any{
 			libraryItem("MARKKEY1", 5, map[string]any{"title": "Marked paper", "DOI": "https://doi.org/10.1000/mark"}),
 			libraryItem("HAVEKEY1", 6, map[string]any{"title": "Something else", "extra": "DOI: 10.1000/Present", "inPublications": true}),
-			libraryItem("BOOKKEY1", 7, map[string]any{"title": "old book", "itemType": "book", "date": "May 1999"}),
+			libraryItem("BOOKKEY1", 7, map[string]any{"title": "old book", "itemType": "book", "date": "May 1999", "creators": by("Doe")}),
 			libraryItem("NOTEKEY1", 8, map[string]any{"title": "Sea Poster", "itemType": "note"}),
 		},
 		trash: []any{libraryItem("BINKEY01", 9, map[string]any{"title": "x", "DOI": "10.1000/trash"})},
 	}
 	env := syncEnv(t, z)
 
-	rep, err := env.SyncPublications(t.Context(), PublicationOptions{ORCID: "https://orcid.org/" + testORCID})
+	rep, err := env.SyncPublications(t.Context(), PublicationOptions{ORCID: "https://orcid.org/" + testORCID, Author: "Doe"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -341,8 +350,8 @@ func TestSyncPublicationsDryRunWritesNothing(t *testing.T) {
 		orcidPaper{kind: "report", title: "New"},
 		orcidPaper{kind: "report", title: "Shelf"},
 	)})
-	z := &fakeZotero{top: []any{libraryItem("SHELF001", 2, map[string]any{"title": "Shelf"})}}
-	rep, err := syncEnv(t, z).SyncPublications(t.Context(), PublicationOptions{ORCID: testORCID, DryRun: true, Known: []string{"users/1 {}"}})
+	z := &fakeZotero{top: []any{libraryItem("SHELF001", 2, map[string]any{"title": "Shelf", "creators": by("Doe")})}}
+	rep, err := syncEnv(t, z).SyncPublications(t.Context(), PublicationOptions{ORCID: testORCID, Author: "Doe", DryRun: true, Known: []string{"users/1 {}"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -455,5 +464,59 @@ func TestSyncPublicationsTakesTheDOIAPageGivesYourPaper(t *testing.T) {
 	rep, err := syncEnv(t, z).SyncPublications(t.Context(), PublicationOptions{ORCID: testORCID, URLs: []string{s.url + "/pubs"}, Author: "Doe"})
 	if err != nil || len(rep.Added) != 1 || len(z.written) != 1 || z.written[0]["DOI"] != "10.1000/reefs" {
 		t.Fatalf("got %+v, %v, wrote %v", rep, err, z.written)
+	}
+}
+
+// A title is not proof: making a stranger's item public needs a DOI or an
+// author in common.
+func TestSyncPublicationsMarksOnATitleOnlyWithAnAuthorInCommon(t *testing.T) {
+	chapter := orcidPaper{kind: "book-chapter", title: "Introduction", year: "2019"}
+	preprint := orcidPaper{kind: "preprint", title: "Attention", year: "2024", dois: []string{"10.48550/arXiv.2401.00001"}}
+	records := map[string]string{"10.48550/arxiv.2401.00001": cslRecord("article", "Attention", "Doe", 2024)}
+	for name, tt := range map[string]struct {
+		work      orcidPaper
+		item      map[string]any
+		author    string
+		want      string // added, marked or skipped
+		firstName string // Publication.Author
+	}{
+		"stranger, paper without DOI":  {chapter, map[string]any{"date": "2019", "DOI": "10.1000/theirs", "creators": by("Smith")}, "", "skipped", ""},
+		"stranger, the name was given": {chapter, map[string]any{"date": "2019", "DOI": "10.1000/theirs", "creators": by("Smith")}, "Doe", "added", ""},
+		"item without creators":        {chapter, map[string]any{"date": "2019"}, "Doe", "skipped", ""},
+		"stranger's older article":     {preprint, map[string]any{"date": "2007", "creators": by("Smith")}, "", "added", "Jane Doe"},
+		"the record's author":          {preprint, map[string]any{"date": "2024", "creators": by("Roe", "Doe")}, "", "marked", "A Roe"},
+		"the name that was given":      {chapter, map[string]any{"date": "2019", "creators": by("Döe")}, "doe", "marked", "A Döe"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			serveSources(t, &sources{orcid: orcidRecord(tt.work), csl: records})
+			tt.item["title"] = tt.work.title
+			z := &fakeZotero{top: []any{libraryItem("ITEMKEY1", 4, tt.item)}}
+			rep, err := syncEnv(t, z).SyncPublications(t.Context(), PublicationOptions{ORCID: testORCID, Author: tt.author})
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := map[string][]Publication{"added": rep.Added, "marked": rep.Marked, "skipped": rep.Skipped}
+			if len(got[tt.want]) != 1 || len(rep.Added)+len(rep.Marked)+len(rep.Skipped) != 1 {
+				t.Fatalf("want one paper %s, got %+v", tt.want, rep)
+			}
+			p := got[tt.want][0]
+			if p.Author != tt.firstName {
+				t.Errorf("Author %q, want %q", p.Author, tt.firstName)
+			}
+			switch tt.want {
+			case "skipped":
+				if !strings.Contains(p.Reason, "same title") && !strings.Contains(p.Reason, "this title") || len(z.written) != 0 || len(rep.Known) != 0 {
+					t.Errorf("reason %q, wrote %v, Known %q", p.Reason, z.written, rep.Known)
+				}
+			case "added":
+				if len(z.written) != 1 || z.written[0]["key"] != nil {
+					t.Errorf("want a new item, wrote %v", z.written)
+				}
+			case "marked":
+				if len(z.written) != 1 || z.written[0]["key"] != "ITEMKEY1" {
+					t.Errorf("want ITEMKEY1 marked, wrote %v", z.written)
+				}
+			}
+		})
 	}
 }

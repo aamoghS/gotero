@@ -62,9 +62,11 @@ Repeat `-url` for more pages. You can use `-url` and `-orcid` together, and each
 
 Papers are matched by DOI. A paper with no DOI is matched by title and year. A preprint and its published version count as one paper, and the published version is preferred.
 
+A title alone does not make an item public. When no DOI ties an item of your library to a paper, the item is marked only if one of its creators has the family name of an author on the paper's DOI record, or your `-author` name. Otherwise the paper is added as a new item. It is skipped when there is no name to compare: the item has no creators, or the paper has no DOI record and you gave no `-author`.
+
 Details come from the DOI record at doi.org. A paper with no DOI gets the title, type, year and link from ORCID.
 
-The tool prints each paper as `added`, `marked`, `already there`, `skipped` or `failed`, then the totals. One failed paper does not stop the others. The exit status is 1 if any paper failed.
+The tool prints each paper as `added`, `marked`, `already there`, `skipped` or `failed`, with its first author and year, then the totals. One failed paper does not stop the others. The exit status is 1 if any paper failed.
 
 The tool remembers the papers it has seen in your library, on this computer. That is how a paper you removed stays removed. To let sync add it again, delete `known` from the [settings file](cli.md#saved-sign-in).
 

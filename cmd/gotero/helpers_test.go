@@ -116,6 +116,7 @@ type fakeZoteroWeb struct {
 	keys         map[string]string // API key to user ID
 	displayName  string
 	publications []any
+	top          []any // the library's top-level items
 	remember     bool
 	deleteStatus int
 	writeStatus  int
@@ -178,7 +179,9 @@ func (z *fakeZoteroWeb) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		list(z.publications)
 	case r.Method == http.MethodGet && z.readStatus != 0:
 		w.WriteHeader(z.readStatus)
-	case r.Method == http.MethodGet && (strings.HasSuffix(path, "/tags") || strings.HasSuffix(path, "/items/top") || strings.HasSuffix(path, "/items/trash")):
+	case r.Method == http.MethodGet && strings.HasSuffix(path, "/items/top"):
+		list(z.top)
+	case r.Method == http.MethodGet && (strings.HasSuffix(path, "/tags") || strings.HasSuffix(path, "/items/trash")):
 		list(nil)
 	case r.Method == http.MethodPost && strings.HasSuffix(path, "/items"):
 		if z.writeStatus != 0 {

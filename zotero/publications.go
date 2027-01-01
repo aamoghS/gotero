@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/aamoghS/gotero/v3/internal/papers"
 )
@@ -28,9 +29,12 @@ type PublicationOptions struct {
 // Publication is one paper of a PublicationReport.
 type Publication struct {
 	Title, Year, DOI string
-	Key              string // the item's key, when it has one
-	Reason           string // why the paper was skipped
-	Err              error  // why the paper failed
+	// Author is the paper's first creator, when there is one: of the library
+	// item when the paper is one, else of its record.
+	Author string
+	Key    string // the item's key, when it has one
+	Reason string // why the paper was skipped
+	Err    error  // why the paper failed
 }
 
 // PublicationReport says what SyncPublications did, or with DryRun would do.
@@ -50,6 +54,10 @@ type PublicationReport struct {
 // everyone on your profile. A paper already in the library is marked, not
 // created again. One in the trash, or one Known says you removed, is left
 // alone. It needs a user library, and write access unless DryRun is set.
+//
+// An item that shares only the title with a paper is marked only when one of
+// its creators has the family name of an author of the paper, or Author.
+// Otherwise the paper is added, or skipped when there is no name to compare.
 //
 // Metadata comes from doi.org. No Zotero key is sent to it, to ORCID, or to a
 // page. A paper that fails is reported in PublicationReport.Failed and the
@@ -73,6 +81,8 @@ func (c *Client) SyncPublications(ctx context.Context, o PublicationOptions) (Pu
 	if err != nil {
 		return rep, errors.Join(sourceErr, err)
 	}
+	s.author = o.Author
+
 	// Settle what the listing itself answers, then look up only the rest.
 	var pending []papers.Work
 	for _, w := range works {
@@ -104,7 +114,7 @@ func (c *Client) SyncPublications(ctx context.Context, o PublicationOptions) (Pu
 		s.settle(w, true)
 	}
 	for _, w := range papers.Merge(others) {
-		if verdict, i := s.plan.Decide(w.ID); verdict != papers.Merged {
+		if verdict, i := s.decide(w); verdict != papers.Merged {
 			p := s.describe(w, i)
 			p.Reason = fmt.Sprintf("no creator has the family name %q", o.Author)
 			s.rep.Skipped = append(s.rep.Skipped, p)
@@ -133,6 +143,7 @@ type publicationWrite struct {
 }
 
 type publicationSync struct {
+	author      string // PublicationOptions.Author
 	plan        *papers.Plan
 	items       []Item // the library's items, in the order the plan has them
 	marks, adds []publicationWrite
@@ -185,12 +196,39 @@ func paperID(it Item) papers.ID {
 	return papers.ItemID(d.ItemType, d.Title, cmp.Or(it.Meta.ParsedDate, d.Date), d.Field("DOI"), d.Field("extra"), d.URL, d.Field("archiveID"))
 }
 
+func (s *publicationSync) decide(w papers.Work) (papers.Verdict, int) {
+	return s.plan.Decide(w.ID, func(i int) (same, known bool) {
+		item := papers.Meta{Creators: creatorsOf(s.items[i])}
+		known = len(item.Creators) > 0 && (len(w.Meta.Creators) > 0 || s.author != "")
+		return item.SharesCreator(w.Meta) || item.HasCreator(s.author), known
+	})
+}
+
+func creatorsOf(it Item) []papers.Creator {
+	var out []papers.Creator
+	for _, c := range it.Data.Creators {
+		out = append(out, papers.Creator{Type: c.CreatorType, First: c.FirstName, Last: c.LastName, Name: c.Name})
+	}
+	return out
+}
+
+// firstAuthor is the first creator's name, or "".
+func firstAuthor(creators []papers.Creator) string {
+	if len(creators) == 0 {
+		return ""
+	}
+	c := creators[0]
+	return cmp.Or(c.Name, strings.TrimSpace(c.First+" "+c.Last))
+}
+
 // describe names a paper in the report, from its source or its library item.
 func (s *publicationSync) describe(w papers.Work, entry int) Publication {
-	p := Publication{Title: w.Meta.Title, Year: papers.Year(w.Meta.Date), DOI: w.DOI}
+	p := Publication{Title: w.Meta.Title, Year: papers.Year(w.Meta.Date), DOI: w.DOI, Author: firstAuthor(w.Meta.Creators)}
 	if entry >= 0 && entry < len(s.items) {
 		it := s.items[entry]
 		p.Key = it.Key
+		// The item's own author: it is the item that becomes public.
+		p.Author = cmp.Or(firstAuthor(creatorsOf(it)), p.Author)
 		p.Title = cmp.Or(p.Title, it.Data.Title)
 		p.Year = cmp.Or(p.Year, papers.Year(cmp.Or(it.Meta.ParsedDate, it.Data.Date)))
 	}
@@ -199,9 +237,10 @@ func (s *publicationSync) describe(w papers.Work, entry int) Publication {
 }
 
 // settle decides one paper. It reports false for a paper that first needs its
-// metadata: a new one, or one that only a web page says is yours.
+// metadata: a new one, one whose library item is in doubt, or one that only a
+// web page says is yours.
 func (s *publicationSync) settle(w papers.Work, lookedUp bool) bool {
-	verdict, i := s.plan.Decide(w.ID)
+	verdict, i := s.decide(w)
 	p := s.describe(w, i)
 	skip := func(reason string) {
 		p.Reason = reason
@@ -222,8 +261,12 @@ func (s *publicationSync) settle(w papers.Work, lookedUp bool) bool {
 		s.plan.Remember(w.ID)
 		return true
 	}
-	if !lookedUp && (w.FromPage || verdict == papers.Add) {
+	if !lookedUp && (w.FromPage || verdict == papers.Add || verdict == papers.Unsure) {
 		return false
+	}
+	if verdict == papers.Unsure {
+		skip("the library has an item with this title, and no author shows it is the same paper; if it is yours, add it to My Publications in Zotero")
+		return true
 	}
 	write := publicationWrite{entry: s.plan.Take(i, w.ID), paper: p}
 	if verdict == papers.Mark {

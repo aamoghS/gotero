@@ -21,7 +21,7 @@ type ID struct {
 // one title and either is a preprint, or one of them has no DOI and the years
 // do not differ.
 func (a ID) Same(b ID) bool {
-	if slices.ContainsFunc(a.DOIs, func(d string) bool { return slices.Contains(b.DOIs, d) }) {
+	if a.sharesDOI(b) {
 		return true
 	}
 	if a.Title == "" || a.Title != b.Title {
@@ -31,6 +31,10 @@ func (a ID) Same(b ID) bool {
 		return true
 	}
 	return (len(a.DOIs) == 0 || len(b.DOIs) == 0) && (a.Year == b.Year || a.Year == "" || b.Year == "")
+}
+
+func (a ID) sharesDOI(b ID) bool {
+	return slices.ContainsFunc(a.DOIs, func(d string) bool { return slices.Contains(b.DOIs, d) })
 }
 
 // addDOI records doi once, in lower case. "" is ignored.

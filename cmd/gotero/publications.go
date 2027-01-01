@@ -184,8 +184,12 @@ func printReport(out, stderr io.Writer, rep zotero.PublicationReport, dryRun boo
 	list := func(w io.Writer, what string, ps []zotero.Publication) {
 		for _, p := range ps {
 			line := what + ": " + p.Title
-			if p.Year != "" {
-				line += " (" + p.Year + ")"
+			by := p.Year
+			if p.Author != "" {
+				by = strings.TrimSuffix(p.Author+", "+p.Year, ", ")
+			}
+			if by != "" {
+				line += " (" + by + ")"
 			}
 			switch {
 			case p.Err != nil:
