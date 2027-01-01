@@ -45,8 +45,13 @@ jobs:
           mkdir dist
           cp plugin/dist/gotero.xpi plugin/dist/updates.json dist/
           ldflags="-s -w"
-          if [ -n "$ZOTERO_OAUTH_CLIENT_KEY" ] && [ -n "$ZOTERO_OAUTH_CLIENT_SECRET" ]; then
-            ldflags="$ldflags -X main.oauthClientKey=$ZOTERO_OAUTH_CLIENT_KEY -X main.oauthClientSecret=$ZOTERO_OAUTH_CLIENT_SECRET"
+          # A pasted secret can hold spaces, which would split the flags.
+          key=$(printf %s "$ZOTERO_OAUTH_CLIENT_KEY" | tr -d '[:space:]')
+          secret=$(printf %s "$ZOTERO_OAUTH_CLIENT_SECRET" | tr -d '[:space:]')
+          if [ -n "$key" ] && [ -n "$secret" ]; then
+            echo "::add-mask::$key"
+            echo "::add-mask::$secret"
+            ldflags="$ldflags -X main.oauthClientKey=$key -X main.oauthClientSecret=$secret"
           fi
           for target in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64 windows/arm64; do
             os=${target%/*}; arch=${target#*/}

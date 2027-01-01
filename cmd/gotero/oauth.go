@@ -34,6 +34,8 @@ func oauthClient() (key, secret string) {
 	if key == "" || secret == "" {
 		key, secret = oauthClientKey, oauthClientSecret
 	}
+	// A pasted value often brings a space or a line end along.
+	key, secret = strings.TrimSpace(key), strings.TrimSpace(secret)
 	if key == "" || secret == "" {
 		return "", ""
 	}
@@ -102,6 +104,13 @@ func (o oauthSigner) post(ctx context.Context, endpoint, token, tokenSecret stri
 		return nil, err
 	}
 	if resp.StatusCode != http.StatusOK {
+		// Only these fixed texts are shown, never the answer itself.
+		switch form, _ := url.ParseQuery(string(body)); form.Get("oauth_problem") {
+		case "consumer_key_unknown":
+			return nil, errors.New("zotero.org does not know this OAuth client key")
+		case "signature_invalid":
+			return nil, errors.New("zotero.org refused the signature; the OAuth client secret is probably wrong")
+		}
 		return nil, fmt.Errorf("zotero.org answered %d %s to the sign-in request", resp.StatusCode, http.StatusText(resp.StatusCode))
 	}
 	form, err := url.ParseQuery(string(body))

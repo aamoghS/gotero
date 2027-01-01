@@ -199,12 +199,30 @@ func TestLoginWithOAuthClientFromTheEnvironment(t *testing.T) {
 	callback := serveOAuth(t, z)
 	set(t, &oauthClientKey, "")
 	set(t, &oauthClientSecret, "")
-	t.Setenv("ZOTERO_OAUTH_CLIENT_KEY", clientKey)
-	t.Setenv("ZOTERO_OAUTH_CLIENT_SECRET", clientSecret)
+	t.Setenv("ZOTERO_OAUTH_CLIENT_KEY", "  "+clientKey+"\r\n")
+	t.Setenv("ZOTERO_OAUTH_CLIENT_SECRET", " "+clientSecret+"\n")
 	var opened string
 	browser(t, callback, &opened, approved)
 	if code, _, errs := runCLI(t, "login"); code != 0 {
 		t.Fatalf("exit %d: %s", code, errs)
+	}
+}
+
+func TestOAuthProblem(t *testing.T) {
+	for problem, want := range map[string]string{
+		"consumer_key_unknown": "does not know this OAuth client key",
+		"signature_invalid":    "client secret is probably wrong",
+		savedKey:               "401 Unauthorized",
+	} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusUnauthorized)
+			io.WriteString(w, "oauth_problem="+problem)
+		}))
+		_, err := oauthSigner{clientKey, clientSecret}.post(t.Context(), srv.URL, "", "", nil)
+		srv.Close()
+		if err == nil || !strings.Contains(err.Error(), want) || strings.Contains(err.Error(), savedKey) {
+			t.Errorf("%s: %v", problem, err)
+		}
 	}
 }
 
