@@ -1,10 +1,10 @@
-// Package gotero is a Go client for the Zotero Web API v3.
+// Package zotero is a Go client for the Zotero Web API v3.
 //
 // Create a Client for a user or group library, then read through lazy List
 // values and write through the Create, Update and Delete methods:
 //
-//	c, err := gotero.New(gotero.Library{Type: gotero.GroupLibrary, ID: "123"}, key)
-//	for item, err := range c.Items(&gotero.Params{Q: "ocean"}).All(ctx) {
+//	c, err := zotero.New(zotero.Library{Type: zotero.GroupLibrary, ID: "123"}, key)
+//	for item, err := range c.Items(&zotero.Params{Q: "ocean"}).All(ctx) {
 //		...
 //	}
 //
@@ -24,4 +24,4 @@
 // ExportCollection mirrors a collection tree to disk as PDFs, and
 // UploadAttachments uploads local files as stored attachments. Both run their
 // per-file work concurrently.
-package gotero
+package zotero

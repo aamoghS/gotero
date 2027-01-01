@@ -13,7 +13,7 @@ import (
 	"sort"
 	"syscall"
 
-	"github.com/aamoghS/gotero/v3"
+	"github.com/aamoghS/gotero/v3/zotero"
 )
 
 func main() {
@@ -74,10 +74,10 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 	fmt.Fprintln(stderr, "gotero:", visible(err.Error()))
-	if errors.Is(err, gotero.ErrReadOnly) {
+	if errors.Is(err, zotero.ErrReadOnly) {
 		fmt.Fprintln(stderr, "gotero: run 'gotero authorize' with Zotero 10+ open, then pass the key as -local-key or ZOTERO_LOCAL_KEY")
 	}
-	if errors.Is(err, gotero.ErrForbidden) && !g.local && g.apiKey == "" {
+	if errors.Is(err, zotero.ErrForbidden) && !g.local && g.apiKey == "" {
 		fmt.Fprintln(stderr, "gotero: no API key was given; set -api-key or ZOTERO_API_KEY")
 	}
 	return 1
@@ -164,10 +164,10 @@ func (g *globals) parse(fs *flag.FlagSet, args []string) error {
 	return nil
 }
 
-func resolveLibrary(user, group string, userSet, groupSet, local bool) (gotero.Library, error) {
+func resolveLibrary(user, group string, userSet, groupSet, local bool) (zotero.Library, error) {
 	switch {
 	case userSet && groupSet:
-		return gotero.Library{}, errors.New("use either -user or -group, not both")
+		return zotero.Library{}, errors.New("use either -user or -group, not both")
 	case userSet:
 		group = ""
 	case groupSet:
@@ -175,18 +175,18 @@ func resolveLibrary(user, group string, userSet, groupSet, local bool) (gotero.L
 	}
 	switch {
 	case user != "" && group != "":
-		return gotero.Library{}, errors.New("both ZOTERO_USER_ID and ZOTERO_GROUP_ID are set; choose one with -user or -group")
+		return zotero.Library{}, errors.New("both ZOTERO_USER_ID and ZOTERO_GROUP_ID are set; choose one with -user or -group")
 	case group != "":
-		return gotero.Library{Type: gotero.GroupLibrary, ID: group}, nil
+		return zotero.Library{Type: zotero.GroupLibrary, ID: group}, nil
 	case user != "":
-		return gotero.Library{Type: gotero.UserLibrary, ID: user}, nil
+		return zotero.Library{Type: zotero.UserLibrary, ID: user}, nil
 	case local:
-		return gotero.Library{Type: gotero.UserLibrary, ID: "0"}, nil
+		return zotero.Library{Type: zotero.UserLibrary, ID: "0"}, nil
 	}
-	return gotero.Library{}, errors.New("set -user or -group (or ZOTERO_USER_ID / ZOTERO_GROUP_ID)")
+	return zotero.Library{}, errors.New("set -user or -group (or ZOTERO_USER_ID / ZOTERO_GROUP_ID)")
 }
 
-func (g *globals) client(extra ...gotero.Option) (*gotero.Client, error) {
+func (g *globals) client(extra ...zotero.Option) (*zotero.Client, error) {
 	lib, err := resolveLibrary(g.user, g.group, g.userSet, g.groupSet, g.local)
 	if err != nil {
 		return nil, err
@@ -195,12 +195,12 @@ func (g *globals) client(extra ...gotero.Option) (*gotero.Client, error) {
 	if g.debug {
 		level = slog.LevelDebug
 	}
-	opts := []gotero.Option{gotero.WithLogger(slog.New(slog.NewTextHandler(g.stderr, &slog.HandlerOptions{Level: level})))}
+	opts := []zotero.Option{zotero.WithLogger(slog.New(slog.NewTextHandler(g.stderr, &slog.HandlerOptions{Level: level})))}
 	switch {
 	case g.local && g.localKey != "":
-		opts = append(opts, gotero.WithLocalKey(g.localKey))
+		opts = append(opts, zotero.WithLocalKey(g.localKey))
 	case g.local:
-		opts = append(opts, gotero.WithLocal())
+		opts = append(opts, zotero.WithLocal())
 	}
-	return gotero.New(lib, g.apiKey, append(opts, extra...)...)
+	return zotero.New(lib, g.apiKey, append(opts, extra...)...)
 }

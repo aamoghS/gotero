@@ -14,7 +14,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/aamoghS/gotero/v3"
+	"github.com/aamoghS/gotero/v3/zotero"
 )
 
 func TestResolveLibrary(t *testing.T) {
@@ -22,17 +22,17 @@ func TestResolveLibrary(t *testing.T) {
 		name                     string
 		user, group              string
 		userSet, groupSet, local bool
-		want                     gotero.Library
+		want                     zotero.Library
 		wantErr                  bool
 	}{
-		{name: "user", user: "1", want: gotero.Library{Type: gotero.UserLibrary, ID: "1"}},
-		{name: "group", group: "2", want: gotero.Library{Type: gotero.GroupLibrary, ID: "2"}},
-		{name: "explicit group beats env user", user: "1", group: "2", groupSet: true, want: gotero.Library{Type: gotero.GroupLibrary, ID: "2"}},
-		{name: "explicit user beats env group", user: "1", group: "2", userSet: true, want: gotero.Library{Type: gotero.UserLibrary, ID: "1"}},
+		{name: "user", user: "1", want: zotero.Library{Type: zotero.UserLibrary, ID: "1"}},
+		{name: "group", group: "2", want: zotero.Library{Type: zotero.GroupLibrary, ID: "2"}},
+		{name: "explicit group beats env user", user: "1", group: "2", groupSet: true, want: zotero.Library{Type: zotero.GroupLibrary, ID: "2"}},
+		{name: "explicit user beats env group", user: "1", group: "2", userSet: true, want: zotero.Library{Type: zotero.UserLibrary, ID: "1"}},
 		{name: "both explicit", user: "1", group: "2", userSet: true, groupSet: true, wantErr: true},
 		{name: "both from env", user: "1", group: "2", wantErr: true},
 		{name: "neither", wantErr: true},
-		{name: "local needs no id", local: true, want: gotero.Library{Type: gotero.UserLibrary, ID: "0"}},
+		{name: "local needs no id", local: true, want: zotero.Library{Type: zotero.UserLibrary, ID: "0"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -219,14 +219,14 @@ func TestAuthorizePrintsTheLocalKey(t *testing.T) {
 }
 
 func TestPrintTreeStopsOnCycles(t *testing.T) {
-	a := &gotero.CollectionNode{}
-	b := &gotero.CollectionNode{}
+	a := &zotero.CollectionNode{}
+	b := &zotero.CollectionNode{}
 	a.Data.Name, b.Data.Name = "A", "B"
-	a.Children = []*gotero.CollectionNode{b, a}
-	b.Children = []*gotero.CollectionNode{a}
+	a.Children = []*zotero.CollectionNode{b, a}
+	b.Children = []*zotero.CollectionNode{a}
 
 	var out bytes.Buffer
-	printTree(&out, []*gotero.CollectionNode{a}, 0)
+	printTree(&out, []*zotero.CollectionNode{a}, 0)
 	if got := strings.Count(out.String(), "\n"); got != 2 {
 		t.Fatalf("printed %d lines, want one per collection:\n%s", got, out.String())
 	}

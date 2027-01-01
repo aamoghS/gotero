@@ -27,6 +27,8 @@ go install github.com/aamoghS/gotero/v3/cmd/gotero@latest
 
 ## Library
 
+Import `github.com/aamoghS/gotero/v3`. It re-exports the package in the `zotero` folder, where the methods are documented.
+
 ```go
 ctx := context.Background()
 c, err := gotero.New(gotero.Library{Type: gotero.GroupLibrary, ID: "123456"}, os.Getenv("ZOTERO_API_KEY"))
@@ -62,7 +64,7 @@ gotero export -output-dir ./pdfs "Thesis"
 - [Errors](https://aamoghs.github.io/gotero/errors.html)
 - [Command line tool](https://aamoghs.github.io/gotero/cli.html)
 - [Contributing](https://aamoghs.github.io/gotero/contributing.html)
-- [Package reference on pkg.go.dev](https://pkg.go.dev/github.com/aamoghS/gotero/v3)
+- [Package reference on pkg.go.dev](https://pkg.go.dev/github.com/aamoghS/gotero/v3/zotero)
 
 ## License
 

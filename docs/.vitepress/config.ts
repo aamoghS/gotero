@@ -15,7 +15,7 @@ export default defineConfig({
   },
   themeConfig: {
     logo: '/favicon.svg',
-    nav: [{ text: 'pkg.go.dev', link: 'https://pkg.go.dev/github.com/aamoghS/gotero/v3' }],
+    nav: [{ text: 'pkg.go.dev', link: 'https://pkg.go.dev/github.com/aamoghS/gotero/v3/zotero' }],
     socialLinks: [{ icon: 'github', link: repo }],
     sidebar: [
       {

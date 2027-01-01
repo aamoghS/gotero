@@ -1,4 +1,4 @@
-package gotero
+package zotero
 
 import (
 	"net/http"

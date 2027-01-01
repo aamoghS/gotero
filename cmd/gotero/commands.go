@@ -7,7 +7,7 @@ import (
 	"io"
 	"strings"
 
-	"github.com/aamoghS/gotero/v3"
+	"github.com/aamoghS/gotero/v3/zotero"
 )
 
 func exportCmd(ctx context.Context, g *globals, args []string, out io.Writer) error {
@@ -24,7 +24,7 @@ func exportCmd(ctx context.Context, g *globals, args []string, out io.Writer) er
 	if err != nil {
 		return err
 	}
-	rep, err := c.ExportCollection(ctx, fs.Arg(0), *dir, gotero.ExportOptions{Concurrency: *concurrency})
+	rep, err := c.ExportCollection(ctx, fs.Arg(0), *dir, zotero.ExportOptions{Concurrency: *concurrency})
 	fmt.Fprintf(out, "downloaded %d, skipped %d, failed %d\n", rep.Downloaded, rep.Skipped, rep.Failed)
 	for _, e := range rep.Errors {
 		fmt.Fprintln(g.stderr, "failed:", visible(e.Error()))
@@ -58,10 +58,10 @@ func collectionsCmd(ctx context.Context, g *globals, args []string, out io.Write
 	return nil
 }
 
-func printTree(out io.Writer, nodes []*gotero.CollectionNode, depth int) {
-	seen := map[*gotero.CollectionNode]bool{}
-	var walk func(nodes []*gotero.CollectionNode, depth int)
-	walk = func(nodes []*gotero.CollectionNode, depth int) {
+func printTree(out io.Writer, nodes []*zotero.CollectionNode, depth int) {
+	seen := map[*zotero.CollectionNode]bool{}
+	var walk func(nodes []*zotero.CollectionNode, depth int)
+	walk = func(nodes []*zotero.CollectionNode, depth int) {
 		for _, n := range nodes {
 			if seen[n] {
 				continue
@@ -96,7 +96,7 @@ func itemsCmd(ctx context.Context, g *globals, args []string, out io.Writer) err
 	if err != nil {
 		return err
 	}
-	list := c.Items(&gotero.Params{Q: *q, Tag: tags, ItemType: *itemType, Limit: *limit})
+	list := c.Items(&zotero.Params{Q: *q, Tag: tags, ItemType: *itemType, Limit: *limit})
 
 	if *format != "json" {
 		if !*all {
@@ -118,7 +118,7 @@ func itemsCmd(ctx context.Context, g *globals, args []string, out io.Writer) err
 		return nil
 	}
 
-	items := []gotero.Item{}
+	items := []zotero.Item{}
 	if *all {
 		if items, err = list.Collect(ctx); err != nil {
 			return err
@@ -132,7 +132,7 @@ func itemsCmd(ctx context.Context, g *globals, args []string, out io.Writer) err
 	}
 	enc := json.NewEncoder(out)
 	enc.SetIndent("", "  ")
-	return enc.Encode(append([]gotero.Item{}, items...))
+	return enc.Encode(append([]zotero.Item{}, items...))
 }
 
 func tagsCmd(ctx context.Context, g *globals, args []string, out io.Writer) error {
@@ -166,9 +166,9 @@ func uploadCmd(ctx context.Context, g *globals, args []string, out io.Writer) er
 	if fs.NArg() == 0 {
 		return errUsage
 	}
-	var opts []gotero.Option
+	var opts []zotero.Option
 	if *concurrency > 0 {
-		opts = append(opts, gotero.WithConcurrency(*concurrency))
+		opts = append(opts, zotero.WithConcurrency(*concurrency))
 	}
 	c, err := g.client(opts...)
 	if err != nil {

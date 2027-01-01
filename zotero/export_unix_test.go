@@ -1,6 +1,6 @@
 //go:build unix
 
-package gotero
+package zotero
 
 import (
 	"os"
