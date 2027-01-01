@@ -198,6 +198,7 @@ func TestAuthorizeLocal(t *testing.T) {
 	}
 }
 
+// Zotero desktop has no /items/new, so the upload must not need it.
 func TestLocalUploadFollowsTheRelativeUploadURL(t *testing.T) {
 	rec := &recorder{}
 	mux, h := localWriteServer(t, rec, testServerID)
@@ -209,9 +210,6 @@ func TestLocalUploadFollowsTheRelativeUploadURL(t *testing.T) {
 	sum := md5.Sum([]byte("%PDF local"))
 	var stored, registered string
 
-	mux.HandleFunc("GET /api/items/new", func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(w, 200, map[string]any{"itemType": "attachment", "linkMode": "imported_file", "title": "", "contentType": "", "filename": ""})
-	})
 	mux.HandleFunc("POST /api/users/0/items", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 200, map[string]any{"success": map[string]string{"0": "LOCAL001"}, "successful": map[string]any{}, "unchanged": map[string]any{}, "failed": map[string]any{}})
 	})
@@ -240,6 +238,14 @@ func TestLocalUploadFollowsTheRelativeUploadURL(t *testing.T) {
 	}
 	if len(res.Success) != 1 || len(res.Failure) != 0 {
 		t.Fatalf("result %+v", res)
+	}
+	for _, r := range rec.all() {
+		if r.Method == http.MethodPost && r.Path == "/api/users/0/items" {
+			d := bodyArray(t, r)[0]
+			if d["itemType"] != "attachment" || d["linkMode"] != "imported_file" || d["filename"] != "paper.pdf" || d["contentType"] != "application/pdf" {
+				t.Fatalf("created %v", d)
+			}
+		}
 	}
 	if stored != "%PDF local" || registered != "UPKEY1" {
 		t.Fatalf("stored %q registered %q", stored, registered)
@@ -400,9 +406,6 @@ func TestLocalWriteCredentialsStayOnTheAPIHost(t *testing.T) {
 	mux, h := localWriteServer(t, rec, testServerID)
 	mux.HandleFunc("DELETE /api/users/0/collections", func(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, other.URL+"/moved", http.StatusTemporaryRedirect)
-	})
-	mux.HandleFunc("GET /api/items/new", func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(w, 200, map[string]any{"itemType": "attachment", "linkMode": "imported_file", "title": "", "contentType": "", "filename": ""})
 	})
 	mux.HandleFunc("POST /api/users/0/items", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 200, map[string]any{"success": map[string]string{"0": "LOCAL001"}, "successful": map[string]any{}, "unchanged": map[string]any{}, "failed": map[string]any{}})

@@ -334,3 +334,23 @@ func TestCreatorWritesBothNameFieldsUnlessItIsASingleFieldName(t *testing.T) {
 		})
 	}
 }
+
+// Zotero desktop applies fields in the order they arrive and refuses a
+// filename or path that comes before linkMode.
+func TestItemDataIsSentWithLinkModeBeforeFilenameAndPath(t *testing.T) {
+	d := ItemData{ItemType: "attachment", LinkMode: "linked_file", ContentType: "application/pdf", Filename: "a.pdf"}
+	if err := d.SetField("path", "C:/a.pdf"); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.SetField("charset", "utf-8"); err != nil {
+		t.Fatal(err)
+	}
+	b, err := json.Marshal(d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `{"itemType":"attachment","linkMode":"linked_file","contentType":"application/pdf","filename":"a.pdf","charset":"utf-8","path":"C:/a.pdf"}`
+	if string(b) != want {
+		t.Fatalf("got  %s\nwant %s", b, want)
+	}
+}
