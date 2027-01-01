@@ -124,6 +124,7 @@ type fakeZoteroWeb struct {
 	readStatus   int // non-zero answers every item listing with this status
 
 	accessAsked atomic.Int32 // requests for an OAuth access token
+	anonymous   bool         // the access answer names no user
 
 	mu      sync.Mutex
 	reqs    []seen

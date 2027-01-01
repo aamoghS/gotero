@@ -135,6 +135,9 @@ func loginCmd(ctx context.Context, g *globals, args []string, out io.Writer) err
 			fmt.Fprintln(g.stderr, "note: this key cannot write, so upload and publications sync will fail")
 		}
 	case userID == "":
+		if clientKey != "" && key != before.APIKey && !slices.Contains(given, key) {
+			discard(ctx, g.stderr, key)
+		}
 		return fmt.Errorf("the key could not be checked: %w", err)
 	}
 
@@ -152,13 +155,10 @@ func loginCmd(ctx context.Context, g *globals, args []string, out io.Writer) err
 	}
 	if err != nil {
 		if key != before.APIKey && key != replaced && !slices.Contains(given, key) {
-			switch {
-			case clientKey == "": // pasted, so another program may use it
+			if clientKey == "" { // pasted, so another program may use it
 				fmt.Fprintf(g.stderr, "note: the key was not saved but still works; delete it at %s if nothing uses it\n", keysPage)
-			case revoked(ctx, key):
-				fmt.Fprintln(g.stderr, "note: the key could not be saved, so it is revoked")
-			default:
-				fmt.Fprintf(g.stderr, "note: the key could not be saved or revoked; delete it at %s\n", keysPage)
+			} else {
+				discard(ctx, g.stderr, key)
 			}
 		}
 		return err
@@ -305,6 +305,16 @@ func logoutCmd(ctx context.Context, g *globals, args []string, out io.Writer) er
 	}
 	fmt.Fprintln(out, "Signed out.")
 	return nil
+}
+
+// discard revokes a key that gotero made and will not keep, or says where to
+// delete it.
+func discard(ctx context.Context, stderr io.Writer, key string) {
+	if revoked(ctx, key) {
+		fmt.Fprintln(stderr, "note: the new key was not kept, so it is revoked")
+		return
+	}
+	fmt.Fprintf(stderr, "note: the new key was not kept and could not be revoked; delete it at %s\n", keysPage)
 }
 
 // revoked revokes a key that is not kept, and reports whether zotero.org did.

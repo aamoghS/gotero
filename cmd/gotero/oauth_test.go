@@ -112,7 +112,11 @@ func serveOAuth(t *testing.T, z *fakeZoteroWeb) (callback func() string) {
 			io.WriteString(w, "oauth_token_secret="+savedKey)
 			return
 		}
-		io.WriteString(w, "oauth_token=x&oauth_token_secret="+savedKey+"&userID=42&username=jane")
+		user := "&userID=42&username=jane"
+		if z.anonymous {
+			user = ""
+		}
+		io.WriteString(w, "oauth_token=x&oauth_token_secret="+savedKey+user)
 	})
 	mux.Handle("/", z)
 	srv = httptest.NewServer(mux)

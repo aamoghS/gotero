@@ -308,6 +308,42 @@ func TestLoginRevokesAKeyItCannotSave(t *testing.T) {
 	})
 }
 
+// zotero.org names no user, and the key cannot be looked up either.
+func TestLoginRevokesAKeyItCannotCheck(t *testing.T) {
+	for name, tt := range map[string]struct {
+		deleteStatus int
+		want         string
+	}{
+		"revoked":     {http.StatusNoContent, "is revoked"},
+		"not revoked": {http.StatusInternalServerError, "/settings/keys"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			path := useConfig(t)
+			z := serveZotero(t)
+			z.keys, z.anonymous, z.deleteStatus = nil, true, tt.deleteStatus
+			var opened string
+			browser(t, serveOAuth(t, z), &opened, approved)
+			code, out, errs := runCLI(t, "login")
+			if code != 1 || !slices.Equal(deleted(z), []string{savedKey}) || !strings.Contains(errs, tt.want) ||
+				!strings.Contains(errs, "could not be checked") || strings.Contains(out+errs, savedKey) {
+				t.Fatalf("exit %d, revoked %d: %s%s", code, len(deleted(z)), out, errs)
+			}
+			if readConfig(t, path).APIKey != "" {
+				t.Error("saved it")
+			}
+		})
+	}
+	t.Run("pasted", func(t *testing.T) {
+		useConfig(t)
+		z := serveZotero(t)
+		z.keys = nil
+		set[io.Reader](t, &stdin, strings.NewReader(savedKey+"\n"))
+		if code, _, errs := runCLI(t, "login"); code != 1 || len(deleted(z)) != 0 {
+			t.Fatalf("exit %d, revoked %d: %s", code, len(deleted(z)), errs)
+		}
+	})
+}
+
 func TestLoginSettlesTheKeyItReplaces(t *testing.T) {
 	const old = "OldKey123"
 	made := `{"apiKey":"` + old + `","userID":"42","oauth":true}`
