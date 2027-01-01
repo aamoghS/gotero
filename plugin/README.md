@@ -6,7 +6,7 @@ My Publications is public on your zotero.org profile.
 
 ## Install
 
-1. Build `dist/gotero.xpi` (see below).
+1. Download `gotero.xpi` from the [latest release](https://github.com/aamoghS/gotero/releases/latest).
 2. In Zotero, open Tools, then Plugins.
 3. Open the gear menu, choose Install Plugin From File, and pick `gotero.xpi`.
 
@@ -28,6 +28,6 @@ bun test
 bun build.js
 ```
 
-`bun build.js` writes `dist/gotero.xpi`. The same source gives the same bytes.
+`bun build.js` writes `dist/gotero.xpi` and `dist/updates.json`. The same source gives the same bytes.
 
 The icon is based on the Go gopher by Renee French, licensed under CC BY 4.0.

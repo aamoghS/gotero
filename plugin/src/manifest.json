@@ -11,7 +11,7 @@
 	"applications": {
 		"zotero": {
 			"id": "gotero@aamoghs.github.io",
-			"update_url": "https://aamoghs.github.io/gotero/updates.json",
+			"update_url": "https://github.com/aamoghS/gotero/releases/latest/download/updates.json",
 			"strict_min_version": "10.0",
 			"strict_max_version": "11.*"
 		}

@@ -1,5 +1,6 @@
 // Zip src/ into dist/gotero.xpi. Entries are stored, sorted and dated 1980-01-01,
-// so the same source always gives the same bytes. Run: bun build.js
+// so the same source always gives the same bytes. Also writes dist/updates.json,
+// which Zotero reads from the latest GitHub release. Run: bun build.js
 import { Glob } from 'bun'
 import { join } from 'node:path'
 
@@ -29,4 +30,15 @@ const end = bytes(u32(0x06054b50), u32(0), u16(names.length), u16(names.length),
 
 const out = join(import.meta.dir, 'dist', 'gotero.xpi')
 await Bun.write(out, new Blob([...body, ...directory, end]))
-console.log(`${out}: ${names.length} files, sha256 ${new Bun.CryptoHasher('sha256').update(await Bun.file(out).bytes()).digest('hex')}`)
+const sha256 = new Bun.CryptoHasher('sha256').update(await Bun.file(out).bytes()).digest('hex')
+
+const { version, applications: { zotero } } = await Bun.file(join(src, 'manifest.json')).json()
+await Bun.write(join(import.meta.dir, 'dist', 'updates.json'), JSON.stringify({
+	addons: { [zotero.id]: { updates: [{
+		version,
+		update_link: `https://github.com/aamoghS/gotero/releases/download/v${version}/gotero.xpi`,
+		update_hash: `sha256:${sha256}`,
+		applications: { zotero: { strict_min_version: zotero.strict_min_version, strict_max_version: zotero.strict_max_version } },
+	}] } },
+}, null, 2) + '\n')
+console.log(`${out}: ${names.length} files, sha256 ${sha256}`)

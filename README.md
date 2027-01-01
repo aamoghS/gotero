@@ -56,6 +56,10 @@ gotero export -output-dir ./pdfs "Thesis"
 - `gotero login` signs you in through the browser and remembers the API key.
 - `gotero publications sync` finds your papers and adds them to My Publications, which is public.
 
+## Zotero plugin
+
+Finds your papers and adds them to My Publications from inside Zotero, with no terminal. Download `gotero.xpi` from the [latest release](https://github.com/aamoghS/gotero/releases/latest), then see [how to install it](https://aamoghs.github.io/gotero/plugin.html).
+
 ## Documentation
 
 - [Documentation home](https://aamoghs.github.io/gotero/)
@@ -66,6 +70,8 @@ gotero export -output-dir ./pdfs "Thesis"
 - [Zotero desktop local API](https://aamoghs.github.io/gotero/local-api.html)
 - [Errors](https://aamoghs.github.io/gotero/errors.html)
 - [Command line tool](https://aamoghs.github.io/gotero/cli.html)
+- [My Publications](https://aamoghs.github.io/gotero/publications.html)
+- [Zotero plugin](https://aamoghs.github.io/gotero/plugin.html)
 - [Contributing](https://aamoghs.github.io/gotero/contributing.html)
 - [Package reference on pkg.go.dev](https://pkg.go.dev/github.com/aamoghS/gotero/v3/zotero)
 

@@ -23,6 +23,17 @@ jobs:
         with:
           go-version-file: go.mod
       - run: go test -count=1 ./...
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: docs/package.json
+      - name: Build the Zotero plugin
+        working-directory: plugin
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          test "v$(jq -r .version src/manifest.json)" = "$TAG"
+          bun test
+          bun build.js
       - name: Build CLI binaries
         env:
           TAG: ${{ github.ref_name }}
@@ -32,6 +43,7 @@ jobs:
           ZOTERO_OAUTH_CLIENT_SECRET: ${{ secrets.ZOTERO_OAUTH_CLIENT_SECRET }}
         run: |
           mkdir dist
+          cp plugin/dist/gotero.xpi plugin/dist/updates.json dist/
           ldflags="-s -w"
           if [ -n "$ZOTERO_OAUTH_CLIENT_KEY" ] && [ -n "$ZOTERO_OAUTH_CLIENT_SECRET" ]; then
             ldflags="$ldflags -X main.oauthClientKey=$ZOTERO_OAUTH_CLIENT_KEY -X main.oauthClientSecret=$ZOTERO_OAUTH_CLIENT_SECRET"

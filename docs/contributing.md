@@ -31,6 +31,7 @@ The library is the package `zotero`, in the `zotero` folder. The root folder is 
 | `internal/secret` | API key redaction |
 | `internal/jsonobj` | JSON that keeps unknown fields |
 | `cmd/gotero` | The command line tool |
+| `plugin` | The Zotero plugin, in JavaScript |
 | `docs` | This documentation |
 | `docs/.vitepress` | The configuration and theme of the documentation site |
 
@@ -69,9 +70,10 @@ The icon is based on the Go gopher by [Renee French](https://reneefrench.blogspo
 
 ## Releasing
 
-Push a tag named `v3.x.y` on `master`. The release workflow does these steps.
+Set `version` in `plugin/src/manifest.json`, then push a tag with the same number, such as `v3.x.y`, on `master`. The release workflow does these steps.
 
 1. Checks that the tagged commit is on `master`, and runs the tests.
 2. Builds the command line binaries for Linux, macOS, and Windows on amd64 and arm64, with checksums and build provenance.
-3. Creates the GitHub release with generated notes.
-4. Asks proxy.golang.org to index the version.
+3. Tests and builds the Zotero plugin.
+4. Creates the GitHub release with generated notes.
+5. Asks proxy.golang.org to index the version.

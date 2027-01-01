@@ -6,15 +6,9 @@ My Publications is public on your zotero.org profile.
 
 ## Install
 
-Build the plugin file with [Bun](https://bun.sh).
+Download `gotero.xpi` from the [latest release](https://github.com/aamoghS/gotero/releases/latest).
 
-```sh
-git clone https://github.com/aamoghS/gotero
-cd gotero/plugin
-bun build.js
-```
-
-In Zotero, open Tools, then Plugins. Open the gear menu, choose Install Plugin From File, and pick `gotero/plugin/dist/gotero.xpi`.
+In Zotero, open Tools, then Plugins. Open the gear menu, choose Install Plugin From File, and pick the file. Zotero updates the plugin by itself.
 
 ## Set up
 
