@@ -180,16 +180,20 @@ func TestPublicationsSyncAsksForAName(t *testing.T) {
 	}
 }
 
+// The account's name is the user's, so it goes to ORCID only after a yes.
 func TestLoginOffersToFindYourPapers(t *testing.T) {
 	for name, tt := range map[string]struct {
-		input   string
-		down    bool
-		written int
-		saved   string
+		input    string
+		down     bool
+		searched bool
+		written  int
+		saved    string
 	}{
-		"added":         {input: savedKey + "\n1\ny\n", written: 1, saved: testORCID},
-		"skipped":       {input: savedKey + "\n\n"},
-		"ORCID is down": {input: savedKey + "\n", down: true},
+		"added":              {input: savedKey + "\ny\n1\ny\n", searched: true, written: 1, saved: testORCID},
+		"Enter means no":     {input: savedKey + "\n\n1\ny\n"},
+		"no":                 {input: savedKey + "\nn\n1\ny\n"},
+		"no record is yours": {input: savedKey + "\nyes\n\n", searched: true},
+		"ORCID is down":      {input: savedKey + "\ny\n", down: true, searched: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			path := useConfig(t)
@@ -198,8 +202,11 @@ func TestLoginOffersToFindYourPapers(t *testing.T) {
 			s.down = tt.down
 			terminal(t, tt.input)
 			code, out, errs := runCLI(t, "login")
-			if code != 0 || !strings.Contains(out, "Signed in as jane.") {
+			if code != 0 || !strings.Contains(out, "Signed in as jane.") || !strings.Contains(errs, `Search ORCID for "Jane Doe"`) {
 				t.Fatalf("exit %d: %s%s", code, out, errs)
+			}
+			if reqs := s.requests(); (len(reqs) > 0) != tt.searched {
+				t.Errorf("searched %q", reqs)
 			}
 			got := readConfig(t, path)
 			if got.APIKey != savedKey || got.ORCID != tt.saved || len(z.writtenTitles()) != tt.written {
@@ -207,6 +214,17 @@ func TestLoginOffersToFindYourPapers(t *testing.T) {
 			}
 		})
 	}
+	// With no name to offer, typing one is the agreement.
+	t.Run("a username", func(t *testing.T) {
+		useConfig(t)
+		serveZotero(t).displayName = "jane_doe99"
+		s := serveSources(t, "First")
+		terminal(t, savedKey+"\n\n")
+		code, _, errs := runCLI(t, "login")
+		if code != 0 || !strings.Contains(errs, "Your name") || len(s.requests()) != 0 {
+			t.Fatalf("exit %d: %q %s", code, s.requests(), errs)
+		}
+	})
 	t.Run("not a terminal", func(t *testing.T) {
 		useConfig(t)
 		serveZotero(t)

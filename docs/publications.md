@@ -27,7 +27,7 @@ Run `gotero publications sync` with no iD saved. The tool searches ORCID for you
 2. The tool prints what it would add.
 3. Answer `y` to add the papers.
 
-Many people share a name, so the tool never picks for you. Use `-name "Given Family"` to search for another name. `gotero login` asks the same question, and Enter skips it.
+Many people share a name, so the tool never picks for you. Use `-name "Given Family"` to search for another name. `gotero login` asks before it searches for your account name, and Enter means no.
 
 This needs a terminal. In a script or a scheduled task, give `-orcid`.
 
@@ -112,7 +112,7 @@ gotero -local publications sync -orcid 0000-0002-1825-0097
 
 ## What is sent where
 
-ORCID gets your iD or your name. doi.org and the services it forwards to get the DOIs. A web page you name gets one request. None of them gets your Zotero key.
+ORCID gets your iD or your name, and `gotero login` asks before it sends your name. doi.org and the services it forwards to get the DOIs. A web page you name gets one request. None of them gets your Zotero key.
 
 ## From Go
 

@@ -75,6 +75,12 @@ func (p *prompter) ask(ctx context.Context, question string) (string, error) {
 	}
 }
 
+// yes asks a question whose default is no.
+func (p *prompter) yes(ctx context.Context, question string) (bool, error) {
+	answer, err := p.ask(ctx, question)
+	return strings.EqualFold(answer, "y") || strings.EqualFold(answer, "yes"), err
+}
+
 // showPage prints an address and tries to open it.
 func showPage(stderr io.Writer, what, page string) {
 	fmt.Fprintf(stderr, "%s\n  %s\n", what, visible(page))

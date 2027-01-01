@@ -86,6 +86,12 @@ func syncCmd(ctx context.Context, g *globals, args []string, out io.Writer) erro
 		if !interactive() || *every != 0 {
 			return errors.New("no source to sync from: give -orcid (your iD is at https://orcid.org) or -url")
 		}
+		if *name == "" && !g.local {
+			// Without -name the account's own name is searched for.
+			if ki, err := c.KeyInfo(ctx, ""); err == nil {
+				*name = ki.DisplayName
+			}
+		}
 		return findAndSync(ctx, g, c, o, *name, newPrompter(g.stderr), out)
 	case *every != 0:
 		return syncEvery(ctx, g, c, o, *every, out)
@@ -231,12 +237,6 @@ func printReport(out, stderr io.Writer, rep zotero.PublicationReport, dryRun boo
 // findAndSync asks which ORCID record is the user's, shows what it would add,
 // and writes once the user agrees.
 func findAndSync(ctx context.Context, g *globals, c *zotero.Client, o zotero.PublicationOptions, name string, ask *prompter, out io.Writer) error {
-	if name == "" && !g.local {
-		// Without -name the account's own name is searched for.
-		if ki, err := c.KeyInfo(ctx, ""); err == nil {
-			name = ki.DisplayName
-		}
-	}
 	id, err := pickORCID(ctx, g.stderr, ask, name)
 	if err != nil {
 		return err
@@ -252,11 +252,11 @@ func findAndSync(ctx context.Context, g *globals, c *zotero.Client, o zotero.Pub
 	if o.DryRun || (err != nil && !errors.Is(err, errPapersFailed)) {
 		return err
 	}
-	yes, err := ask.ask(ctx, "Use this ORCID iD and add these papers to My Publications, which is public? [y/N] ")
+	yes, err := ask.yes(ctx, "Use this ORCID iD and add these papers to My Publications, which is public? [y/N] ")
 	if err != nil {
 		return err
 	}
-	if !strings.EqualFold(yes, "y") && !strings.EqualFold(yes, "yes") {
+	if !yes {
 		fmt.Fprintln(g.stderr, "nothing written")
 		return nil
 	}
@@ -327,7 +327,15 @@ func offerPublications(ctx context.Context, g *globals, displayName string, ask 
 		saved, err = settingsFor(ctx, c)
 	}
 	if err == nil && saved.ORCID == "" && len(saved.URLs) == 0 {
-		err = findAndSync(ctx, g, c, zotero.PublicationOptions{}, displayName, ask, out)
+		search := true
+		// The account's name goes to ORCID only once the user agrees. Without
+		// one, findAndSync asks for a name, and typing it is the agreement.
+		if given, family, ok := splitName(displayName); ok {
+			search, err = ask.yes(ctx, visible(fmt.Sprintf(`Search ORCID for "%s %s" to find your papers? [y/N] `, given, family)))
+		}
+		if search && err == nil {
+			err = findAndSync(ctx, g, c, zotero.PublicationOptions{}, displayName, ask, out)
+		}
 	}
 	if err != nil && ctx.Err() == nil {
 		fmt.Fprintf(g.stderr, "note: signed in, but your publications were not synced: %s\n", visible(err.Error()))

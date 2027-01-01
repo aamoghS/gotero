@@ -100,7 +100,7 @@ A build with no registered OAuth client, such as one from `go install`, opens th
 
 With `-local`, the tool asks Zotero desktop 10 or later for a local key. Choose **Always Allow**. A single-use key is not saved.
 
-In a terminal, `login` then offers to [find your papers](publications.md#find-your-orcid-id). Press Enter to skip.
+In a terminal, `login` then offers to [find your papers](publications.md#find-your-orcid-id). It asks before it sends your name to ORCID, and Enter means no.
 
 Environment variables still override what was saved, and the command says so. Signing in as another user forgets the saved publication sources.
 
