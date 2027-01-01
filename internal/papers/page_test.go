@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 const publicationPage = `<!doctype html><html><head>
@@ -175,6 +176,38 @@ func TestCheckURL(t *testing.T) {
 		}
 		if err != nil && strings.Contains(err.Error(), "secret") {
 			t.Errorf("the password is in the error: %v", err)
+		}
+	}
+}
+
+// A page is untrusted, so reading it must take time in proportion to its size.
+// Each of these took minutes or hours when a pattern rescanned the page.
+func TestHostilePagesAreReadInReasonableTime(t *testing.T) {
+	const size = 1 << 20
+	repeat := func(unit string) string { return strings.Repeat(unit, size/len(unit)) }
+	for name, page := range map[string]string{
+		"unclosed comments": repeat("<!--<style></style>"),
+		"unclosed scripts":  repeat("<script><style></style>"),
+		"closing brackets":  "doi:10.1000/x" + repeat(")"),
+	} {
+		done := make(chan struct{})
+		go func() {
+			pageDOIs(page)
+			close(done)
+		}()
+		select {
+		case <-done:
+		case <-time.After(30 * time.Second):
+			t.Fatalf("%s: a page of %d bytes took over 30s", name, len(page))
+		}
+	}
+}
+
+// As a browser does, an unclosed comment, script or style runs to the end.
+func TestPageDoesNotReadAfterAnUnclosedComment(t *testing.T) {
+	for _, open := range []string{"<!--", "<script>", "<style>"} {
+		if got := pageDOIs("doi:10.1000/shown " + open + " doi:10.1000/hidden"); !slices.Equal(got, []string{"10.1000/shown"}) {
+			t.Errorf("%s: got %q", open, got)
 		}
 	}
 }

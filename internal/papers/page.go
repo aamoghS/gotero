@@ -78,7 +78,9 @@ func Page(ctx context.Context, raw string) ([]Work, error) {
 }
 
 var (
-	hiddenRE    = regexp.MustCompile(`(?is)<!--.*?-->|<script\b.*?</script\s*>|<style\b.*?</style\s*>`)
+	// An unclosed element runs to the end, as in a browser. Without that the
+	// search for its end is repeated for every element after it.
+	hiddenRE    = regexp.MustCompile(`(?is)<!--.*?(?:-->|\z)|<script\b.*?(?:</script\s*>|\z)|<style\b.*?(?:</style\s*>|\z)`)
 	elementRE   = regexp.MustCompile(`<[A-Za-z/!](?:[^<>"']|"[^"]*"|'[^']*')*>`)
 	attributeRE = regexp.MustCompile(`([A-Za-z_:][-A-Za-z0-9_:.]*)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))`)
 	doiLinkRE   = regexp.MustCompile(`(?i)\b(?:dx\.)?doi\.org/10\.[^\s"']+`)

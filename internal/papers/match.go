@@ -94,11 +94,19 @@ func DOI(s string) string { return strings.ToLower(CleanDOI(s)) }
 // trimPunctuation drops what a sentence puts after a DOI. A closing bracket
 // stays when the DOI opens it.
 func trimPunctuation(s string) string {
+	// unopened counts the closing brackets of each kind that nothing opens. It
+	// is kept up to date, as recounting at every step is quadratic.
+	unopened := map[byte]int{}
+	for closing, opening := range map[string]string{")": "(", "]": "[", "}": "{", ">": "<"} {
+		unopened[closing[0]] = strings.Count(s, closing) - strings.Count(s, opening)
+	}
 	for s != "" {
-		last := s[len(s)-1:]
-		open := map[string]string{")": "(", "]": "[", "}": "{", ">": "<"}[last]
-		if !strings.Contains(".,;:'", last) && (open == "" || strings.Count(s, open) >= strings.Count(s, last)) {
-			break
+		last := s[len(s)-1]
+		if strings.IndexByte(".,;:'", last) < 0 {
+			if unopened[last] <= 0 {
+				break
+			}
+			unopened[last]--
 		}
 		s = s[:len(s)-1]
 	}
