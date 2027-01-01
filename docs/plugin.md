@@ -28,7 +28,7 @@ Find me searches ORCID by name when you do not know your iD. It fills in your Zo
 
 Press Sync now, or choose Tools, then Sync my publications.
 
-The first sync asks before it adds anything. It lists the title, first author, year, and DOI of what it would add, and for a paper your library already has, the library's own title. It also lists papers it will not add because the title is already in the library, and papers marked `Lookup failed`. Cancel is the default button.
+The first sync asks before it adds anything. It lists the title, first author, year, and DOI of what it would add, and for a paper your library already has, the library's own title. It also lists papers it will not add because the title is already in the library, and papers marked `Lookup failed, a later sync tries again and adds it`. Cancel is the default button.
 
 Accepting the list accepts the failed lookups too: a later sync adds them if the lookup works. The plugin asks again when you change the ORCID iD, the page, the family name, or the Zotero account. If one of these changes while a sync is running, nothing is added.
 
