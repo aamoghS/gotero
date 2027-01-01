@@ -14,10 +14,10 @@ import (
 func TestPrivateAddresses(t *testing.T) {
 	for addr, want := range map[string]bool{
 		"127.0.0.1": true, "127.8.9.1": true, "10.0.0.1": true, "172.16.0.1": true, "192.168.1.1": true,
-		"169.254.169.254": true, "224.0.0.1": true, "0.0.0.0": true,
+		"169.254.169.254": true, "224.0.0.1": true, "0.0.0.0": true, "100.64.0.1": true, "100.127.255.254": true,
 		"::1": true, "::": true, "fe80::1": true, "fe80::1%eth0": true, "ff02::1": true, "fd00::1": true,
 		"::ffff:127.0.0.1": true, "::ffff:10.0.0.1": true,
-		"93.184.216.34": false, "172.32.0.1": false, "2606:2800:220:1::1": false, "::ffff:8.8.8.8": false,
+		"93.184.216.34": false, "172.32.0.1": false, "100.63.0.1": false, "100.128.0.1": false, "2606:2800:220:1::1": false, "::ffff:8.8.8.8": false,
 	} {
 		if got := private(netip.AddrPortFrom(netip.MustParseAddr(addr), 80)); got != want {
 			t.Errorf("%s: got %v", addr, got)

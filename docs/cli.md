@@ -104,7 +104,7 @@ In a terminal, `login` then offers to [find your papers](publications.md#find-yo
 
 Environment variables still override what was saved, and the command says so. Signing in as another user forgets the saved publication sources.
 
-Signing in again revokes the zotero.org key it replaces, if gotero made that key in the browser. A replaced key that you pasted keeps working, and the command says so. If the new key cannot be saved, it is revoked, or the command says where to delete it. A key from `-api-key` or `ZOTERO_API_KEY` is never revoked.
+Signing in again revokes the zotero.org key it replaces, if gotero made that key in the browser. A replaced key that you pasted keeps working, and the command says so. If a key made in the browser cannot be saved, it is revoked, or the command says where to delete it. A pasted key is left alone. A key from `-api-key` or `ZOTERO_API_KEY` is never revoked.
 
 To build with your own OAuth client, [register an app](https://www.zotero.org/oauth/apps) and set `ZOTERO_OAUTH_CLIENT_KEY` and `ZOTERO_OAUTH_CLIENT_SECRET`, or set `main.oauthClientKey` and `main.oauthClientSecret` with `-ldflags -X`. A secret inside a released binary is not confidential.
 

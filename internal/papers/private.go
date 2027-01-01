@@ -19,10 +19,13 @@ import (
 // its network reaches. Such an address is fetched only when the URL the user
 // gave is on one itself.
 
+// shared is carrier-grade NAT space, which VPNs such as Tailscale also use.
+var shared = netip.MustParsePrefix("100.64.0.0/10")
+
 // private reports whether a is such an address. Tests replace it.
 var private = func(a netip.AddrPort) bool {
 	ip := a.Addr().Unmap()
-	return ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsUnspecified()
+	return ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsUnspecified() || shared.Contains(ip)
 }
 
 var errPrivate = errors.New("zotero: refusing to connect to a private address")

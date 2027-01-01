@@ -267,14 +267,26 @@ func TestLoginRevokesAKeyItCannotSave(t *testing.T) {
 			path := useConfig(t)
 			z := serveZotero(t)
 			z.deleteStatus = tt.deleteStatus
-			set(t, &openBrowser, func(string) error { breakSettings(t, path); return nil })
-			set[io.Reader](t, &stdin, strings.NewReader(savedKey+"\n"))
+			var opened string
+			browser(t, serveOAuth(t, z), &opened, approved)
+			approve := openBrowser
+			set(t, &openBrowser, func(u string) error { breakSettings(t, path); return approve(u) })
 			code, out, errs := runCLI(t, "login")
 			if code != 1 || !slices.Equal(deleted(z), []string{savedKey}) || !strings.Contains(errs, tt.want) || strings.Contains(out+errs, savedKey) {
 				t.Fatalf("exit %d, revoked %d: %s%s", code, len(deleted(z)), out, errs)
 			}
 		})
 	}
+	t.Run("pasted", func(t *testing.T) {
+		path := useConfig(t)
+		z := serveZotero(t)
+		set(t, &openBrowser, func(string) error { breakSettings(t, path); return nil })
+		set[io.Reader](t, &stdin, strings.NewReader(savedKey+"\n"))
+		code, out, errs := runCLI(t, "login")
+		if code != 1 || len(deleted(z)) != 0 || !strings.Contains(errs, "still works") || strings.Contains(out+errs, savedKey) {
+			t.Fatalf("exit %d, revoked %d: %s%s", code, len(deleted(z)), out, errs)
+		}
+	})
 	t.Run("a key from the environment", func(t *testing.T) {
 		path := useConfig(t)
 		z := serveZotero(t)

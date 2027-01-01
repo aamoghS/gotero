@@ -152,9 +152,12 @@ func loginCmd(ctx context.Context, g *globals, args []string, out io.Writer) err
 	}
 	if err != nil {
 		if key != before.APIKey && key != replaced && !slices.Contains(given, key) {
-			if revoked(ctx, key) {
+			switch {
+			case clientKey == "": // pasted, so another program may use it
+				fmt.Fprintf(g.stderr, "note: the key was not saved but still works; delete it at %s if nothing uses it\n", keysPage)
+			case revoked(ctx, key):
 				fmt.Fprintln(g.stderr, "note: the key could not be saved, so it is revoked")
-			} else {
+			default:
 				fmt.Fprintf(g.stderr, "note: the key could not be saved or revoked; delete it at %s\n", keysPage)
 			}
 		}
