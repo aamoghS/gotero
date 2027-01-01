@@ -1,3 +1,5 @@
+<img src="docs/public/favicon.svg" width="96" alt="">
+
 # gotero
 
 A Go client for the [Zotero Web API v3](https://www.zotero.org/support/dev/web_api/v3/start), plus a command line tool that lists, uploads and exports.
@@ -65,3 +67,5 @@ gotero export -output-dir ./pdfs "Thesis"
 ## License
 
 MIT. See [LICENSE](LICENSE).
+
+The icon is based on the Go gopher by [Renee French](https://reneefrench.blogspot.com/), licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).

@@ -14,6 +14,7 @@ export default defineConfig({
     theme: { light: 'github-light-high-contrast', dark: 'github-dark-default' },
   },
   themeConfig: {
+    logo: '/favicon.svg',
     nav: [{ text: 'pkg.go.dev', link: 'https://pkg.go.dev/github.com/aamoghS/gotero/v3' }],
     socialLinks: [{ icon: 'github', link: repo }],
     sidebar: [

@@ -56,6 +56,10 @@ bun run dev
 
 `bun run build` fails on a link to a missing page. A push to `master` publishes the site.
 
+## Icon
+
+The icon is based on the Go gopher by [Renee French](https://reneefrench.blogspot.com/), licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+
 ## Releasing
 
 Push a tag named `v3.x.y` on `master`. The release workflow does these steps.
