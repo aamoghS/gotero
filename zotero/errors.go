@@ -54,6 +54,7 @@ type APIError struct {
 	Body       string
 }
 
+// Error returns the method, URL, status, and any truncated response body.
 func (e *APIError) Error() string {
 	msg := fmt.Sprintf("zotero: %s %s: %d %s", e.Method, e.URL, e.StatusCode, http.StatusText(e.StatusCode))
 	if e.Body != "" {

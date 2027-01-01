@@ -26,6 +26,45 @@ jobs:
       - run: go build ./...
       - run: go test -race -count=1 ./...
 
+  coverage:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
+      statuses: write
+      checks: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Test with coverage
+        run: |
+          go test -race -count=1 -covermode=atomic -coverprofile=coverage.out -coverpkg=./... ./...
+          # go test ./... concatenates one profile per package; merge by block.
+          python3 - <<'PY'
+          from pathlib import Path
+          lines = Path("coverage.out").read_text().splitlines()
+          merged = {}
+          for line in lines[1:]:
+              loc, nstmt, count = line.rsplit(" ", 2)
+              prev = merged.get(loc)
+              if prev is None or int(count) > int(prev[1]):
+                  merged[loc] = (nstmt, count)
+          out = [lines[0]]
+          out.extend(f"{loc} {nstmt} {count}" for loc, (nstmt, count) in merged.items())
+          Path("coverage.out").write_text("\n".join(out) + "\n")
+          PY
+          go tool cover -func=coverage.out
+      - name: Upload coverage to Coveralls
+        uses: coverallsapp/github-action@8d6379e14d29928660c4ba802d8e85393440b329 # v2.3.8
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          file: coverage.out
+          format: golang
+
   lint:
     runs-on: ubuntu-latest
     steps:

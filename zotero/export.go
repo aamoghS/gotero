@@ -28,10 +28,12 @@ type ExportError struct {
 	Err     error
 }
 
+// Error names the item and the failure that stopped its export.
 func (e ExportError) Error() string {
 	return fmt.Sprintf("item %s (%s): %v", e.ItemKey, e.Name, e.Err)
 }
 
+// Unwrap returns the underlying export failure.
 func (e ExportError) Unwrap() error { return e.Err }
 
 // ExportReport counts what an export did. Skipped covers PDFs without a stored

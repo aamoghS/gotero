@@ -19,7 +19,9 @@ import (
 type LibraryType string
 
 const (
-	UserLibrary  LibraryType = "user"
+	// UserLibrary is a personal library, addressed by the numeric user ID.
+	UserLibrary LibraryType = "user"
+	// GroupLibrary is a group library, addressed by the numeric group ID.
 	GroupLibrary LibraryType = "group"
 )
 
