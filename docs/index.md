@@ -1,43 +1,59 @@
-# gotero documentation
+---
+layout: page
+sidebar: false
+pageClass: home-page
+title: gotero
+titleTemplate: false
+---
 
-gotero is a Go client for the [Zotero Web API v3](https://www.zotero.org/support/dev/web_api/v3/start), with a command line tool. It works with user libraries, group libraries, and the local API of Zotero desktop. It uses only the standard library.
+<div class="vp-doc home">
+<div class="intro">
 
-The documentation has the parts below. Each part has its own page.
+# gotero
 
-## Getting started
+Go client and command line tool for the [Zotero Web API v3](https://www.zotero.org/support/dev/web_api/v3/start).
 
-[Getting started](getting-started.md) covers how to install the library, get an API key, and run a first program. It also lists the client options.
+```sh
+go get github.com/aamoghS/gotero/v3
+```
 
-## Reading a library
+<p class="meta">Go 1.27 or later. Standard library only.</p>
 
-[Reading a library](reading.md) covers lists, query parameters, single objects, conditional reads, versions and sync, and the item schema.
+</div>
+<div class="example">
 
-## Writing to a library
+```go
+ctx := context.Background()
 
-[Writing to a library](writing.md) covers how to create, update, replace, and delete objects. It also covers write results, version checks, tags, collections, saved searches, settings, and full text.
+lib := gotero.Library{
+	Type: gotero.GroupLibrary,
+	ID:   "123456",
+}
+key := os.Getenv("ZOTERO_API_KEY")
+c, err := gotero.New(lib, key)
+if err != nil {
+	log.Fatal(err)
+}
 
-## Files
+for item, err := range c.Top(nil).All(ctx) {
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Println(item.Data.Title)
+}
+```
 
-[Files](files.md) covers attachment downloads, uploads, and the PDF export of a collection.
+</div>
+<div class="pages">
 
-## Zotero desktop
+- [Getting started](getting-started.md) install, API key, client options
+- [Reading](reading.md) lists, parameters, conditional reads, sync, schema
+- [Writing](writing.md) create, update, delete, collections, settings
+- [Files](files.md) download, upload, export
+- [Zotero desktop](local-api.md) local API, keys
+- [Errors](errors.md) sentinels, rate limits, retries
+- [Command line](cli.md) commands, flags, exit status
+- [Contributing](contributing.md) layout, checks, releases
 
-[Zotero desktop local API](local-api.md) covers reads and writes through the Zotero app on your computer, and the rules for local keys.
-
-## Errors and rate limits
-
-[Errors](errors.md) covers the error values, rate limits, retries, and how the client protects API keys.
-
-## Command line tool
-
-[Command line tool](cli.md) lists every command, flag, and environment variable.
-
-## Contributing
-
-[Contributing](contributing.md) covers the repository layout, the checks to run, and how to release.
-
-## Source and package reference
-
-- [Package reference on pkg.go.dev](https://pkg.go.dev/github.com/aamoghS/gotero/v3)
-- [Source code on GitHub](https://github.com/aamoghS/gotero)
-- [Issue tracker](https://github.com/aamoghS/gotero/issues)
+</div>
+</div>

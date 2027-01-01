@@ -308,5 +308,3 @@ fmt.Println(stored.Content)
 ```
 
 To find the items whose full text changed, use `NewFullText`. See [versions and sync](reading.md#versions-and-sync).
-
-[Documentation index](index.md)

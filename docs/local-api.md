@@ -82,5 +82,3 @@ Local object versions are the versions of your Zotero app. They are not related 
 ## Command line
 
 The command line tool gets a key with `gotero authorize`. See [local writes](cli.md#local-writes).
-
-[Documentation index](index.md)
