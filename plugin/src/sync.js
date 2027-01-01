@@ -10,38 +10,41 @@ var GoteroSync = (core, session) => {
 		if (session.stopped) throw new Stopped();
 	}
 
-	// GET with a size cap and a timeout, without cookies.
-	function fetchText(url, { maxBytes, accept }) {
+	// GET with a size cap and a timeout, without cookies. The body is counted as it is decompressed,
+	// so a small compressed response cannot grow past the cap.
+	async function fetchText(url, { maxBytes, accept }) {
 		checkStopped();
-		return new Promise((resolve, reject) => {
-			const xhr = new XMLHttpRequest({ mozAnon: true });
-			const fail = (why) => {
-				session.requests.delete(xhr);
-				reject(new Error(`${why}: ${new URL(url).host}`));
-			};
-			xhr.open('GET', url);
-			xhr.setRequestHeader('Accept', accept);
-			xhr.responseType = 'text';
-			xhr.timeout = 30000;
-			xhr.onprogress = (event) => {
-				if (event.loaded > maxBytes) xhr.abort();
-			};
-			xhr.onerror = () => fail('Network error');
-			xhr.ontimeout = () => fail('Timed out');
-			xhr.onabort = () => fail('Stopped');
-			xhr.onload = () => {
-				if (xhr.status !== 200) return fail(`HTTP ${xhr.status}`);
-				if (xhr.responseText.length > maxBytes) return fail('Too large');
-				// A redirect must not drop from https to http.
-				const end = new URL(xhr.responseURL || url);
-				if (end.protocol !== 'https:' && end.protocol !== new URL(url).protocol) return fail('Redirect');
-				if (!core.parsePageUrl(end.href).url) return fail('Redirect');
-				session.requests.delete(xhr);
-				resolve(xhr.responseText);
-			};
-			session.requests.add(xhr);
-			xhr.send();
-		});
+		const fail = (why) => new Error(`${why}: ${new URL(url).host}`);
+		let reader;
+		const cancel = () => reader?.cancel().catch(() => {});
+		const read = async () => {
+			const response = await fetch(url, { headers: { Accept: accept }, credentials: 'omit', cache: 'no-store' });
+			reader = response.body.getReader();
+			checkStopped();
+			if (response.status !== 200) throw fail(`HTTP ${response.status}`);
+			// A redirect must not drop from https to http.
+			const end = new URL(response.url || url);
+			if (end.protocol !== 'https:' && end.protocol !== new URL(url).protocol) throw fail('Redirect');
+			if (!core.parsePageUrl(end.href).url) throw fail('Redirect');
+			const decoder = new TextDecoder();
+			const parts = [];
+			for (let size = 0; ;) {
+				const { done, value } = await reader.read();
+				checkStopped();
+				if (done) return parts.join('') + decoder.decode();
+				size += value.byteLength;
+				if (size > maxBytes) throw fail('Too large');
+				parts.push(decoder.decode(value, { stream: true }));
+			}
+		};
+		session.requests.add(cancel);
+		try {
+			return await timeLimit(read(), 30000);
+		}
+		finally {
+			session.requests.delete(cancel);
+			cancel();
+		}
 	}
 
 	async function searchOrcid(given, family) {

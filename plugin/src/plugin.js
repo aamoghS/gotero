@@ -184,7 +184,10 @@ var GoteroPlugin = ({ id, rootURI, core, sync, session }) => {
 		searchOrcid: sync.searchOrcid,
 		accountName() {
 			const signedIn = Zotero.Sync.Runner.enabled;
-			return core.splitName(signedIn ? Zotero.Users.getCurrentName() || Zotero.Users.getCurrentUsername() : '');
+			const { given, family } = core.splitName(
+				signedIn ? Zotero.Users.getCurrentName() || Zotero.Users.getCurrentUsername() : '');
+			// ORCID records often hold only the first given name, and the search matches the phrase.
+			return { given: given.split(' ')[0], family };
 		},
 		status() {
 			const { config, problems } = readConfig();
@@ -245,7 +248,7 @@ var GoteroPlugin = ({ id, rootURI, core, sync, session }) => {
 	function stop(quitting) {
 		session.stopped = true;
 		clearTimeout(timer);
-		for (const request of session.requests) request.abort();
+		for (const cancel of session.requests) cancel();
 		session.requests.clear();
 		if (quitting) return;
 		for (const observer of observers) Zotero.Prefs.unregisterObserver(observer);
