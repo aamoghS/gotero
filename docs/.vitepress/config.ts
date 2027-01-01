@@ -26,6 +26,7 @@ export default defineConfig({
           { text: 'Writing', link: '/writing' },
           { text: 'Files', link: '/files' },
           { text: 'Zotero desktop', link: '/local-api' },
+          { text: 'My Publications', link: '/publications' },
         ],
       },
       {

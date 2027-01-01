@@ -212,6 +212,15 @@ type UploadResult = zotero.UploadResult
 // LocalKey is a key issued by the Zotero desktop local API.
 type LocalKey = zotero.LocalKey
 
+// PublicationOptions says where SyncPublications looks for the user's papers.
+type PublicationOptions = zotero.PublicationOptions
+
+// Publication is one paper of a PublicationReport.
+type Publication = zotero.Publication
+
+// PublicationReport says what SyncPublications did, or with DryRun would do.
+type PublicationReport = zotero.PublicationReport
+
 const (
 	UserLibrary  LibraryType = zotero.UserLibrary
 	GroupLibrary LibraryType = zotero.GroupLibrary
