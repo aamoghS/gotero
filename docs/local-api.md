@@ -21,7 +21,7 @@ for item, err := range local.Top(nil).All(ctx) {
 
 The user library always has the ID `0` in local mode, so you can leave `ID` empty. A group library still needs its ID. A client with `WithLocal()` alone is read-only, and every write fails with `gotero.ErrReadOnly`. `File` and `Dump` open the file that Zotero desktop points to on disk.
 
-Zotero desktop does not serve everything that zotero.org does. `ItemTemplate`, `ItemTags`, `CollectionTags`, `Deleted` and `KeyInfo` fail with `gotero.ErrNotFound` in local mode. Build items by hand there, and read the tags of an item from `Item.Data.Tags`.
+Zotero desktop does not serve everything that zotero.org does. `ItemTemplate`, `ItemTags`, `CollectionTags` and `Deleted` fail with `gotero.ErrNotFound` in local mode, and `KeyInfo` does not work there. Build items by hand there, and read the tags of an item from `Item.Data.Tags`.
 
 ## Write
 

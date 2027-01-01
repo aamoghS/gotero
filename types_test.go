@@ -354,3 +354,14 @@ func TestItemDataIsSentWithLinkModeBeforeFilenameAndPath(t *testing.T) {
 		t.Fatalf("got  %s\nwant %s", b, want)
 	}
 }
+
+func TestRawFieldValuesAreCheckedWhenWritten(t *testing.T) {
+	b, err := json.Marshal(ItemData{ItemType: "book", Fields: map[string]json.RawMessage{"extra": nil}})
+	if err != nil || string(b) != `{"itemType":"book","extra":null}` {
+		t.Fatalf("nil value: %s, %v", b, err)
+	}
+	bad := ItemData{ItemType: "book", Fields: map[string]json.RawMessage{"extra": json.RawMessage(`"a","itemType":"note"`)}}
+	if b, err := json.Marshal(bad); err == nil {
+		t.Fatalf("malformed value was written: %s", b)
+	}
+}

@@ -115,9 +115,13 @@ func marshalInOrder(obj map[string]json.RawMessage, t reflect.Type) ([]byte, err
 		if err != nil {
 			return nil, err
 		}
+		value, err := json.Marshal(obj[k]) // checks raw values from the caller
+		if err != nil {
+			return nil, err
+		}
 		buf.Write(name)
 		buf.WriteByte(':')
-		buf.Write(obj[k])
+		buf.Write(value)
 	}
 	buf.WriteByte('}')
 	return buf.Bytes(), nil
