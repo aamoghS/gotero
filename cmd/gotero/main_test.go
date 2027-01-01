@@ -14,7 +14,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/aamoghS/gotero/v3"
+	"github.com/aamoghS/gotero/v3/zotero"
 )
 
 func TestResolveLibrary(t *testing.T) {
@@ -22,17 +22,17 @@ func TestResolveLibrary(t *testing.T) {
 		name                     string
 		user, group              string
 		userSet, groupSet, local bool
-		want                     gotero.Library
+		want                     zotero.Library
 		wantErr                  bool
 	}{
-		{name: "user", user: "1", want: gotero.Library{Type: gotero.UserLibrary, ID: "1"}},
-		{name: "group", group: "2", want: gotero.Library{Type: gotero.GroupLibrary, ID: "2"}},
-		{name: "explicit group beats env user", user: "1", group: "2", groupSet: true, want: gotero.Library{Type: gotero.GroupLibrary, ID: "2"}},
-		{name: "explicit user beats env group", user: "1", group: "2", userSet: true, want: gotero.Library{Type: gotero.UserLibrary, ID: "1"}},
+		{name: "user", user: "1", want: zotero.Library{Type: zotero.UserLibrary, ID: "1"}},
+		{name: "group", group: "2", want: zotero.Library{Type: zotero.GroupLibrary, ID: "2"}},
+		{name: "explicit group beats env user", user: "1", group: "2", groupSet: true, want: zotero.Library{Type: zotero.GroupLibrary, ID: "2"}},
+		{name: "explicit user beats env group", user: "1", group: "2", userSet: true, want: zotero.Library{Type: zotero.UserLibrary, ID: "1"}},
 		{name: "both explicit", user: "1", group: "2", userSet: true, groupSet: true, wantErr: true},
 		{name: "both from env", user: "1", group: "2", wantErr: true},
 		{name: "neither", wantErr: true},
-		{name: "local needs no id", local: true, want: gotero.Library{Type: gotero.UserLibrary, ID: "0"}},
+		{name: "local needs no id", local: true, want: zotero.Library{Type: zotero.UserLibrary, ID: "0"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -100,6 +100,13 @@ func localZotero(t *testing.T) *http.ServeMux {
 	return mux
 }
 
+// run1 runs one command in local mode and returns its exit code and output.
+func run1(args ...string) (int, string, string) {
+	var out, errb bytes.Buffer
+	code := run(context.Background(), append([]string{"-local"}, args...), &out, &errb)
+	return code, out.String(), errb.String()
+}
+
 func jsonReply(w http.ResponseWriter, v any) {
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(v)
@@ -136,12 +143,6 @@ func TestCommandsAgainstTheLocalAPI(t *testing.T) {
 	})
 	mux.HandleFunc("GET /api/users/0/collections/SUB00001/items/top", func(w http.ResponseWriter, r *http.Request) { jsonReply(w, []any{}) })
 	mux.HandleFunc("GET /api/users/0/items/ATT00001/file", func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, "%PDF-fake") })
-
-	run1 := func(args ...string) (int, string, string) {
-		var out, errb bytes.Buffer
-		code := run(context.Background(), append([]string{"-local"}, args...), &out, &errb)
-		return code, out.String(), errb.String()
-	}
 
 	code, out, errs := run1("collections")
 	if code != 0 || out != "Papers  ROOT0001  (2 items)\n  Sub  SUB00001  (1 items)\n" {
@@ -218,20 +219,6 @@ func TestAuthorizePrintsTheLocalKey(t *testing.T) {
 	}
 }
 
-func TestPrintTreeStopsOnCycles(t *testing.T) {
-	a := &gotero.CollectionNode{}
-	b := &gotero.CollectionNode{}
-	a.Data.Name, b.Data.Name = "A", "B"
-	a.Children = []*gotero.CollectionNode{b, a}
-	b.Children = []*gotero.CollectionNode{a}
-
-	var out bytes.Buffer
-	printTree(&out, []*gotero.CollectionNode{a}, 0)
-	if got := strings.Count(out.String(), "\n"); got != 2 {
-		t.Fatalf("printed %d lines, want one per collection:\n%s", got, out.String())
-	}
-}
-
 const evil = "\x1b]52;c;ZXZpbA==\x07\x1b[2J\u009b31m\x7f\xff"
 
 // assertTerminalSafe fails if s holds a byte a terminal would act on: C0
@@ -249,22 +236,6 @@ func assertTerminalSafe(t *testing.T, what, s string) {
 		if r >= 0x80 && r <= 0x9f {
 			t.Errorf("%s holds rune U+%04X: %q", what, r, s)
 			return
-		}
-	}
-}
-
-func TestVisible(t *testing.T) {
-	tests := []struct{ in, want string }{
-		{"plain ünïcode", "plain ünïcode"},
-		{"a\tb\nc\rd", `a\x09b\x0ac\x0dd`},
-		{"\x1b]52;c;Zg==\x07", `\x1b]52;c;Zg==\x07`},
-		{"\x7f\u0080\u009b\u009f", `\x7f\u0080\u009b\u009f`},
-		{"bad\xff\xfe", `bad\xff\xfe`},
-		{"\u00a0ok", "\u00a0ok"},
-	}
-	for _, tt := range tests {
-		if got := visible(tt.in); got != tt.want {
-			t.Errorf("visible(%q) = %q, want %q", tt.in, got, tt.want)
 		}
 	}
 }
@@ -291,12 +262,6 @@ func TestServerStringsNeverReachTheTerminalRaw(t *testing.T) {
 	mux.HandleFunc("GET /api/users/0/items/ATT00001/file", func(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "no file "+evil, http.StatusBadRequest)
 	})
-
-	run1 := func(args ...string) (int, string, string) {
-		var out, errb bytes.Buffer
-		code := run(context.Background(), append([]string{"-local"}, args...), &out, &errb)
-		return code, out.String(), errb.String()
-	}
 
 	code, out, errs := run1("collections")
 	if code != 0 || !strings.Contains(out, `Papers\x1b]52;c;ZXZpbA==\x07`) {

@@ -4,30 +4,38 @@ Report bugs and ask for features on the [issue tracker](https://github.com/aamog
 
 ## Repository layout
 
-The root folder is the package `gotero`, which is the public API.
+The library is the package `zotero`, in the `zotero` folder. The root folder is the package `gotero`, which re-exports every exported name of `zotero`, so programs that import `github.com/aamoghS/gotero/v3` keep working.
 
 | Path | Contents |
 | --- | --- |
-| `items.go`, `collections.go`, `searches.go`, `tags.go`, `settings.go`, `fulltext.go`, `groups.go`, `schema.go` | One file for each resource |
-| `client.go` | The `Client` and its options |
-| `transport.go` | Sending requests, with credentials, backoff, and retries |
-| `list.go` | Lists and pagination |
-| `params.go` | Query parameters |
-| `write.go` | Code that the writes share |
-| `types.go` | Item and collection types, and the values they share |
-| `errors.go` | Sentinel errors and `APIError` |
-| `export.go` | File downloads and the collection export |
-| `upload.go` | Attachment uploads |
-| `local.go` | Zotero desktop authorization |
-| `doc.go` | The package documentation |
+| `gotero.go` | The root package: its documentation and the re-exports of `zotero` |
+| `zotero/items.go`, `zotero/collections.go`, `zotero/searches.go`, `zotero/tags.go`, `zotero/settings.go`, `zotero/fulltext.go`, `zotero/groups.go`, `zotero/schema.go` | One file for each resource |
+| `zotero/client.go` | The `Client` and its options |
+| `zotero/transport.go` | Sending requests, with credentials, backoff, and retries |
+| `zotero/list.go` | Lists and pagination |
+| `zotero/params.go` | Query parameters |
+| `zotero/write.go` | Code that the writes share |
+| `zotero/types.go` | Item and collection types, and the values they share |
+| `zotero/errors.go` | Sentinel errors and `APIError` |
+| `zotero/file.go` | Downloading the stored file of an attachment |
+| `zotero/export.go` | The collection export |
+| `zotero/upload.go` | Attachment uploads |
+| `zotero/local.go` | The Zotero desktop local API: authorization, writes, and stored files |
+| `zotero/apikey.go` | What an API key may access |
+| `zotero/publications.go` | Syncing your papers into My Publications |
+| `zotero/doc.go` | The documentation of package `zotero` |
+| `internal/papers` | Finding papers on ORCID, doi.org and web pages |
+| `internal/term` | Telling a terminal from a pipe, and hiding typed input |
 | `internal/filestore` | Safe writes to disk, the manifest, and file names |
+| `internal/retry` | The wait between attempts |
 | `internal/secret` | API key redaction |
 | `internal/jsonobj` | JSON that keeps unknown fields |
 | `cmd/gotero` | The command line tool |
+| `plugin` | The Zotero plugin, in JavaScript |
 | `docs` | This documentation |
 | `docs/.vitepress` | The configuration and theme of the documentation site |
 
-Exported code stays in the root folder because the folder is the import path, `github.com/aamoghS/gotero/v3`. Exported code that moves to a subfolder gets a different import path, and programs that use it stop compiling. Code under `internal` cannot be imported from outside the module.
+When you add an exported name to `zotero`, add it to `gotero.go` too. A test in the root folder fails until you do. Code under `internal` cannot be imported from outside the module.
 
 ## Run the checks
 
@@ -62,9 +70,10 @@ The icon is based on the Go gopher by [Renee French](https://reneefrench.blogspo
 
 ## Releasing
 
-Push a tag named `v3.x.y` on `master`. The release workflow does these steps.
+Set `version` in `plugin/src/manifest.json`, then push a tag with the same number, such as `v3.x.y`, on `master`. The release workflow does these steps.
 
 1. Checks that the tagged commit is on `master`, and runs the tests.
 2. Builds the command line binaries for Linux, macOS, and Windows on amd64 and arm64, with checksums and build provenance.
-3. Creates the GitHub release with generated notes.
-4. Asks proxy.golang.org to index the version.
+3. Tests and builds the Zotero plugin.
+4. Creates the GitHub release with generated notes.
+5. Asks proxy.golang.org to index the version.

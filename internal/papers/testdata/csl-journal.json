@@ -1,0 +1,36 @@
+{
+ "type": "journal-article",
+ "title": "Deep learning",
+ "subtitle": [],
+ "container-title": "Nature",
+ "publisher": "Springer Science and Business Media LLC",
+ "issued": {
+  "date-parts": [
+   [
+    2015,
+    5,
+    27
+   ]
+  ]
+ },
+ "volume": "521",
+ "issue": "7553",
+ "page": "436-444",
+ "ISSN": [
+  "0028-0836",
+  "1476-4687"
+ ],
+ "URL": "http://dx.doi.org/10.1038/nature14539",
+ "DOI": "10.1038/nature14539",
+ "language": "en",
+ "author": [
+  {
+   "family": "LeCun",
+   "given": "Yann"
+  },
+  {
+   "family": "Bengio",
+   "given": "Yoshua"
+  }
+ ]
+}

@@ -22,12 +22,20 @@ func WithSeen(seen map[string]struct{}, keys ...string) map[string]struct{} {
 	return out
 }
 
+// FieldKey is the JSON object key of a struct field, or "" when it has none.
+func FieldKey(f reflect.StructField) string {
+	name, _, _ := strings.Cut(f.Tag.Get("json"), ",")
+	if !f.IsExported() || name == "-" {
+		return ""
+	}
+	return name
+}
+
 // JSONKeys lists the JSON object keys a struct type maps to typed fields.
 func JSONKeys(t reflect.Type) map[string]struct{} {
 	keys := map[string]struct{}{}
 	for f := range t.Fields() {
-		name, _, _ := strings.Cut(f.Tag.Get("json"), ",")
-		if f.IsExported() && name != "" && name != "-" {
+		if name := FieldKey(f); name != "" {
 			keys[name] = struct{}{}
 		}
 	}
@@ -63,93 +71,49 @@ func DecodeObject[P any](b []byte, typed *P, known map[string]struct{}) (extra m
 // their zero value are dropped unless seen says the source object had them. A
 // slice or map the source had and the caller set to nil is written as [] or {}
 // rather than null, which is how such a field is emptied.
+//
+// Typed fields come first, in their declared order, then the other keys sorted.
+// Zotero desktop applies fields as they arrive, so linkMode has to come before
+// filename.
 func EncodeObject[P any](typed P, extra map[string]json.RawMessage, seen map[string]struct{}) ([]byte, error) {
-	b, err := json.Marshal(typed)
-	if err != nil {
-		return nil, err
-	}
-	var obj map[string]json.RawMessage
-	if err := json.Unmarshal(b, &obj); err != nil {
-		return nil, err
-	}
-	empties := emptyValues(reflect.TypeFor[P]())
-	for k, v := range obj {
-		_, kept := seen[k]
-		switch empty, isCollection := empties[k]; {
-		case kept && isCollection && string(v) == "null":
-			obj[k] = empty
-		case !kept && isZeroJSON(v):
-			delete(obj, k)
-		}
-	}
+	obj := make(map[string]any, len(extra))
 	for k, v := range extra {
-		if _, inTyped := obj[k]; !inTyped {
-			obj[k] = v
-		}
+		obj[k] = v
 	}
-	return marshalInOrder(obj, reflect.TypeFor[P]())
-}
-
-// marshalInOrder writes the fields of struct type t in their declared order,
-// then the other keys sorted. Zotero desktop applies fields as they arrive, so
-// linkMode has to come before filename.
-func marshalInOrder(obj map[string]json.RawMessage, t reflect.Type) ([]byte, error) {
-	keys := make([]string, 0, len(obj))
-	rest := maps.Clone(obj)
-	for f := range t.Fields() {
-		name, _, _ := strings.Cut(f.Tag.Get("json"), ",")
-		if _, ok := rest[name]; ok {
-			keys = append(keys, name)
-			delete(rest, name)
-		}
-	}
-	keys = append(keys, slices.Sorted(maps.Keys(rest))...)
-
-	var buf bytes.Buffer
-	buf.WriteByte('{')
-	for i, k := range keys {
-		if i > 0 {
-			buf.WriteByte(',')
-		}
-		name, err := json.Marshal(k)
-		if err != nil {
-			return nil, err
-		}
-		value, err := json.Marshal(obj[k]) // checks raw values from the caller
-		if err != nil {
-			return nil, err
-		}
-		buf.Write(name)
-		buf.WriteByte(':')
-		buf.Write(value)
-	}
-	buf.WriteByte('}')
-	return buf.Bytes(), nil
-}
-
-// emptyValues maps the JSON key of each slice or map field of struct type t to
-// the empty JSON value of that kind.
-func emptyValues(t reflect.Type) map[string]json.RawMessage {
-	out := map[string]json.RawMessage{}
-	for f := range t.Fields() {
-		name, _, _ := strings.Cut(f.Tag.Get("json"), ",")
-		if !f.IsExported() || name == "" || name == "-" {
+	var keys []string
+	for f, v := range reflect.ValueOf(typed).Fields() {
+		name := FieldKey(f)
+		if name == "" {
 			continue
 		}
-		switch f.Type.Kind() {
-		case reflect.Slice:
-			out[name] = json.RawMessage("[]")
-		case reflect.Map:
-			out[name] = json.RawMessage("{}")
+		if _, kept := seen[name]; kept || !v.IsZero() {
+			obj[name] = v.Interface()
+			if v.Kind() == reflect.Slice && v.IsNil() {
+				obj[name] = []any{}
+			} else if v.Kind() == reflect.Map && v.IsNil() {
+				obj[name] = map[string]any{}
+			}
+		}
+		if _, ok := obj[name]; ok {
+			keys = append(keys, name)
 		}
 	}
-	return out
-}
-
-func isZeroJSON(v json.RawMessage) bool {
-	switch string(v) {
-	case `""`, "0", "false", "null":
-		return true
+	for _, k := range slices.Sorted(maps.Keys(obj)) {
+		if !slices.Contains(keys, k) {
+			keys = append(keys, k)
+		}
 	}
-	return false
+
+	buf := []byte{'{'}
+	for i, k := range keys {
+		if i > 0 {
+			buf = append(buf, ',')
+		}
+		member, err := json.Marshal(map[string]any{k: obj[k]}) // checks raw values from the caller
+		if err != nil {
+			return nil, err
+		}
+		buf = append(buf, member[1:len(member)-1]...)
+	}
+	return append(buf, '}'), nil
 }

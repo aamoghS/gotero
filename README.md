@@ -2,6 +2,8 @@
 
 # gotero
 
+[![Go Reference](https://pkg.go.dev/badge/github.com/aamoghS/gotero/v3.svg)](https://pkg.go.dev/github.com/aamoghS/gotero/v3)
+
 A Go client for the [Zotero Web API v3](https://www.zotero.org/support/dev/web_api/v3/start), plus a command line tool that lists, uploads and exports.
 
 - Reads items, collections, tags, searches, groups, full text and the item schema.
@@ -19,13 +21,17 @@ The library needs Go 1.27.
 go get github.com/aamoghS/gotero/v3
 ```
 
-To install the command:
+To install the command, download the file for your system from the [latest release](https://github.com/aamoghS/gotero/releases/latest), unpack it, and run `gotero login` in that folder (`.\gotero login` in PowerShell, `./gotero login` on macOS and Linux). Your browser opens zotero.org, where you approve access. You need no API key and no Go.
+
+With Go you can build it instead. This build asks you to paste an API key, and opens the page that makes one.
 
 ```sh
 go install github.com/aamoghS/gotero/v3/cmd/gotero@latest
 ```
 
 ## Library
+
+Import `github.com/aamoghS/gotero/v3`. It re-exports the package in the `zotero` folder, where the methods are documented.
 
 ```go
 ctx := context.Background()
@@ -51,6 +57,13 @@ gotero items -q ocean -limit 50
 gotero export -output-dir ./pdfs "Thesis"
 ```
 
+- `gotero login` signs you in through the browser and remembers the API key.
+- `gotero publications sync` finds your papers and adds them to My Publications, which is public.
+
+## Zotero plugin
+
+Finds your papers and adds them to My Publications from inside Zotero, with no terminal. Download `gotero.xpi` from the [latest release](https://github.com/aamoghS/gotero/releases/latest), then see [how to install it](https://aamoghs.github.io/gotero/plugin.html).
+
 ## Documentation
 
 - [Documentation home](https://aamoghs.github.io/gotero/)
@@ -61,8 +74,10 @@ gotero export -output-dir ./pdfs "Thesis"
 - [Zotero desktop local API](https://aamoghs.github.io/gotero/local-api.html)
 - [Errors](https://aamoghs.github.io/gotero/errors.html)
 - [Command line tool](https://aamoghs.github.io/gotero/cli.html)
+- [My Publications](https://aamoghs.github.io/gotero/publications.html)
+- [Zotero plugin](https://aamoghs.github.io/gotero/plugin.html)
 - [Contributing](https://aamoghs.github.io/gotero/contributing.html)
-- [Package reference on pkg.go.dev](https://pkg.go.dev/github.com/aamoghS/gotero/v3)
+- [Package reference on pkg.go.dev](https://pkg.go.dev/github.com/aamoghS/gotero/v3/zotero)
 
 ## License
 

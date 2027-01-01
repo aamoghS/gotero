@@ -15,7 +15,7 @@ export default defineConfig({
   },
   themeConfig: {
     logo: '/favicon.svg',
-    nav: [{ text: 'pkg.go.dev', link: 'https://pkg.go.dev/github.com/aamoghS/gotero/v3' }],
+    nav: [{ text: 'pkg.go.dev', link: 'https://pkg.go.dev/github.com/aamoghS/gotero/v3/zotero' }],
     socialLinks: [{ icon: 'github', link: repo }],
     sidebar: [
       {
@@ -26,6 +26,7 @@ export default defineConfig({
           { text: 'Writing', link: '/writing' },
           { text: 'Files', link: '/files' },
           { text: 'Zotero desktop', link: '/local-api' },
+          { text: 'My Publications', link: '/publications' },
         ],
       },
       {
@@ -33,6 +34,7 @@ export default defineConfig({
         items: [
           { text: 'Errors', link: '/errors' },
           { text: 'Command line', link: '/cli' },
+          { text: 'Zotero plugin', link: '/plugin' },
         ],
       },
       {

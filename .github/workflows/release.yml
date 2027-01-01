@@ -23,16 +23,41 @@ jobs:
         with:
           go-version-file: go.mod
       - run: go test -count=1 ./...
-      - name: Build CLI binaries
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: docs/package.json
+      - name: Build the Zotero plugin
+        working-directory: plugin
         env:
           TAG: ${{ github.ref_name }}
         run: |
+          test "v$(jq -r .version src/manifest.json)" = "$TAG"
+          bun test
+          bun build.js
+      - name: Build CLI binaries
+        env:
+          TAG: ${{ github.ref_name }}
+          # The OAuth client of 'gotero login'. Without both secrets the
+          # binaries ask for a pasted key instead.
+          ZOTERO_OAUTH_CLIENT_KEY: ${{ secrets.ZOTERO_OAUTH_CLIENT_KEY }}
+          ZOTERO_OAUTH_CLIENT_SECRET: ${{ secrets.ZOTERO_OAUTH_CLIENT_SECRET }}
+        run: |
           mkdir dist
+          cp plugin/dist/gotero.xpi plugin/dist/updates.json dist/
+          ldflags="-s -w"
+          # A pasted secret can hold spaces, which would split the flags.
+          key=$(printf %s "$ZOTERO_OAUTH_CLIENT_KEY" | tr -d '[:space:]')
+          secret=$(printf %s "$ZOTERO_OAUTH_CLIENT_SECRET" | tr -d '[:space:]')
+          if [ -n "$key" ] && [ -n "$secret" ]; then
+            echo "::add-mask::$key"
+            echo "::add-mask::$secret"
+            ldflags="$ldflags -X main.oauthClientKey=$key -X main.oauthClientSecret=$secret"
+          fi
           for target in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64 windows/arm64; do
             os=${target%/*}; arch=${target#*/}
             ext=""; [ "$os" = windows ] && ext=".exe"
             name="gotero_${TAG}_${os}_${arch}"
-            GOOS=$os GOARCH=$arch CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o "dist/$name/gotero$ext" ./cmd/gotero
+            GOOS=$os GOARCH=$arch CGO_ENABLED=0 go build -trimpath -ldflags "$ldflags" -o "dist/$name/gotero$ext" ./cmd/gotero
             (cd dist && if [ "$os" = windows ]; then zip -qr "$name.zip" "$name"; else tar czf "$name.tar.gz" "$name"; fi && rm -rf "$name")
           done
           (cd dist && sha256sum * > checksums.txt)

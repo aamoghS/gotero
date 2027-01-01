@@ -1,0 +1,36 @@
+{
+ "type": "book-chapter",
+ "title": "Visualizing and Understanding Convolutional Networks",
+ "subtitle": [],
+ "container-title": "Lecture Notes in Computer Science",
+ "publisher": "Springer International Publishing",
+ "issued": {
+  "date-parts": [
+   [
+    2014
+   ]
+  ]
+ },
+ "page": "818-833",
+ "ISSN": [
+  "0302-9743",
+  "1611-3349"
+ ],
+ "ISBN": [
+  "9783319105895",
+  "9783319105901"
+ ],
+ "URL": "http://dx.doi.org/10.1007/978-3-319-10590-1_53",
+ "DOI": "10.1007/978-3-319-10590-1_53",
+ "language": "en",
+ "author": [
+  {
+   "family": "Zeiler",
+   "given": "Matthew D."
+  },
+  {
+   "family": "Fergus",
+   "given": "Rob"
+  }
+ ]
+}
