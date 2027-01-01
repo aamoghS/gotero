@@ -65,7 +65,7 @@ Each file appears in one list of the `UploadResult`.
 
 Each call creates new attachment items, including for files that it reports as `Unchanged`. A failure with a non-empty `Key` leaves an attachment item without a file in the library. The call returns an error only when it could not attempt anything, such as in read-only local mode.
 
-The client refuses to send a file when the storage URL that Zotero returns is not `https`, unless the client itself uses plain `http`. The check does not cover later redirects from the storage host.
+The client refuses to send a file when the storage URL that Zotero returns is not `https`, unless the client itself uses plain `http`. The same rule applies to every redirect from the storage host. The client follows an allowed redirect and refuses the others before it sends anything to them.
 
 ## Export a collection
 

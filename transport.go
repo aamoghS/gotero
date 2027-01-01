@@ -102,6 +102,9 @@ type request struct {
 	length int64
 	// noFollow returns a redirect response to the caller instead of following it.
 	noFollow bool
+	// checkRedirect, when set, can refuse a redirect target before anything is
+	// sent to it. The client's own redirect policy still applies after it.
+	checkRedirect func(target string) error
 	// keyless sends a local-mode write without any local key. Only
 	// AuthorizeLocal, which asks for one, sets it.
 	keyless bool
@@ -271,6 +274,24 @@ func (c *Client) do(ctx context.Context, r request) (*response, error) {
 		if r.noFollow {
 			cp := *hc
 			cp.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+			hc = &cp
+		}
+		if r.checkRedirect != nil {
+			cp := *hc
+			next := cp.CheckRedirect
+			cp.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+				if err := r.checkRedirect(req.URL.String()); err != nil {
+					return err
+				}
+				if next != nil {
+					return next(req, via)
+				}
+				// Setting CheckRedirect replaces the default limit of net/http.
+				if len(via) >= 10 {
+					return errors.New("stopped after 10 redirects")
+				}
+				return nil
+			}
 			hc = &cp
 		}
 		resp, err := hc.Do(req)

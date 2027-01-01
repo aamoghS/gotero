@@ -2,7 +2,9 @@ package gotero
 
 import (
 	"context"
+	"fmt"
 	"slices"
+	"strings"
 )
 
 // TagEntry is a tag as listed by the tag endpoints.
@@ -23,17 +25,31 @@ func (c *Client) Tags(p *Params) List[TagEntry] { return listAt[TagEntry](c, p, 
 
 // ItemTags lists the tags on one item.
 func (c *Client) ItemTags(key string, p *Params) List[TagEntry] {
+	if err := checkKeys(key); err != nil {
+		return failedList[TagEntry](err)
+	}
 	return listAt[TagEntry](c, p, "items", key, "tags")
 }
 
 // CollectionTags lists the tags used by items in a collection.
 func (c *Client) CollectionTags(key string, p *Params) List[TagEntry] {
+	if err := checkKeys(key); err != nil {
+		return failedList[TagEntry](err)
+	}
 	return listAt[TagEntry](c, p, "collections", key, "tags")
 }
 
 // DeleteTags removes tags from every item in the library, 50 per request. See
-// DeleteItems.
+// DeleteItems. Names are sent joined by " || " and the server splits them
+// again, so a name that contains " || " or ends in " ||" is refused, and in
+// local mode any name that contains "||", where Zotero desktop splits. The
+// whole call is refused before any request.
 func (c *Client) DeleteTags(ctx context.Context, tags []string, opts ...WriteOption) (int, error) {
+	for _, tag := range tags {
+		if strings.Contains(tag+" ", " || ") || (c.local && strings.Contains(tag, "||")) {
+			return 0, fmt.Errorf("zotero: tag %q cannot be deleted by name, the server could split it at \"||\" into other tags", tag)
+		}
+	}
 	return c.deleteKeys(ctx, c.path("tags"), "tag", " || ", tags, writeVersion(opts))
 }
 
