@@ -73,6 +73,25 @@ func TestDeleteTagsAllowsPipesThatDoNotSplit(t *testing.T) {
 	}
 }
 
+// Zotero desktop splits on a bare "||" and trims, unlike zotero.org.
+func TestDeleteTagsInLocalModeRefusesAnyDoublePipe(t *testing.T) {
+	rec := &recorder{}
+	mux, h := localWriteServer(t, rec, testServerID)
+	mux.HandleFunc("DELETE /api/users/0/tags", func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusNoContent) })
+	env := newLocalEnv(t, h, WithLocalKey(testLocalKey))
+	for _, name := range []string{"a||b", "|| c", "e|| f", "a || b"} {
+		if _, err := env.DeleteTags(t.Context(), []string{"ok", name}, IfVersion(3)); err == nil || !strings.Contains(err.Error(), strconv.Quote(name)) {
+			t.Errorf("DeleteTags with %q: err = %v, want an error naming the tag", name, err)
+		}
+	}
+	if n := rec.count(); n != 0 {
+		t.Fatalf("sent %d requests, want none", n)
+	}
+	if _, err := env.DeleteTags(t.Context(), []string{"d |", "ok"}, IfVersion(3)); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestAddTagsHonorsIfVersion(t *testing.T) {
 	rec := &recorder{}
 	env := newEnv(t, rec.wrap(func(w http.ResponseWriter, r *http.Request) { okWrite(w, 1, 12) }))
