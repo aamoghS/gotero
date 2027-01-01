@@ -33,14 +33,26 @@ type Meta struct {
 // Creator is a person, or with Name set anything written as one name.
 type Creator struct{ Type, First, Last, Name string }
 
-// HasCreator reports whether a creator's family name is family, ignoring case,
+// Authors returns the creators whose paper it is. Editors and the like count only
+// when there is nobody else, as for an edited book.
+func (m Meta) Authors() []Creator {
+	authors := slices.DeleteFunc(slices.Clone(m.Creators), func(c Creator) bool {
+		return slices.Contains([]string{"editor", "seriesEditor", "translator", "contributor"}, c.Type)
+	})
+	if len(authors) == 0 {
+		return m.Creators
+	}
+	return authors
+}
+
+// HasCreator reports whether an author's family name is family, ignoring case,
 // accents and punctuation.
 func (m Meta) HasCreator(family string) bool {
 	want := Fold(family)
 	if want == "" {
 		return false
 	}
-	return slices.ContainsFunc(m.Creators, func(c Creator) bool {
+	return slices.ContainsFunc(m.Authors(), func(c Creator) bool {
 		if c.Name == "" {
 			return Fold(c.Last) == want
 		}
@@ -52,10 +64,10 @@ func (m Meta) HasCreator(family string) bool {
 	})
 }
 
-// SharesCreator reports whether o names a creator of m by family name. A name
+// SharesCreator reports whether o names an author of m by family name. A name
 // written as one without a comma, such as a group's, is compared whole.
 func (m Meta) SharesCreator(o Meta) bool {
-	return slices.ContainsFunc(o.Creators, func(c Creator) bool {
+	return slices.ContainsFunc(o.Authors(), func(c Creator) bool {
 		family := c.Last
 		if c.Name != "" {
 			family, _, _ = strings.Cut(c.Name, ",")

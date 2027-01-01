@@ -200,8 +200,8 @@ func TestSyncPublicationsAddsMarksAndSkips(t *testing.T) {
 		t.Fatal(err)
 	}
 	wantTitles(t, "Added", rep.Added, "New Paper", "Sea Poster")
-	wantTitles(t, "Marked", rep.Marked, "Marked paper", "Old Book!")
-	wantTitles(t, "Present", rep.Present, "Present paper")
+	wantTitles(t, "Marked", rep.Marked, "Marked paper", "old book")
+	wantTitles(t, "Present", rep.Present, "Something else")
 	wantTitles(t, "Skipped", rep.Skipped, "Trashed paper")
 	wantTitles(t, "Failed", rep.Failed)
 	if len(rep.Skipped) == 1 && rep.Skipped[0].Reason != "in the trash" {
@@ -469,6 +469,20 @@ func TestSyncPublicationsTakesTheDOIAPageGivesYourPaper(t *testing.T) {
 
 // A title is not proof: making a stranger's item public needs a DOI or an
 // author in common.
+// The item is what becomes public, whatever the source calls it.
+func TestSyncPublicationsReportsTheItemItMarks(t *testing.T) {
+	serveSources(t, &sources{orcid: orcidRecord(orcidPaper{kind: "journal-article", title: "My Paper", year: "2020", dois: []string{"10.1000/mistyped"}})})
+	z := &fakeZotero{top: []any{libraryItem("ITEMKEY1", 4, map[string]any{
+		"title": "A Stranger's Paper", "date": "1999", "DOI": "10.1000/mistyped", "creators": by("Smith")})}}
+	rep, err := syncEnv(t, z).SyncPublications(t.Context(), PublicationOptions{ORCID: testORCID, DryRun: true})
+	if err != nil || len(rep.Marked) != 1 {
+		t.Fatalf("got %+v, %v", rep, err)
+	}
+	if p := rep.Marked[0]; p.Title != "A Stranger's Paper" || p.Year != "1999" || p.Author != "A Smith" {
+		t.Errorf("reported %+v, want the item's own title, year and author", p)
+	}
+}
+
 func TestSyncPublicationsMarksOnATitleOnlyWithAnAuthorInCommon(t *testing.T) {
 	chapter := orcidPaper{kind: "book-chapter", title: "Introduction", year: "2019"}
 	preprint := orcidPaper{kind: "preprint", title: "Attention", year: "2024", dois: []string{"10.48550/arXiv.2401.00001"}}

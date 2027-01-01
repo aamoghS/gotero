@@ -226,8 +226,9 @@ func creatorsOf(it Item) []papers.Creator {
 	return out
 }
 
-// firstAuthor is the first creator's name, or "".
+// firstAuthor is the first author's name, or "".
 func firstAuthor(creators []papers.Creator) string {
+	creators = papers.Meta{Creators: creators}.Authors()
 	if len(creators) == 0 {
 		return ""
 	}
@@ -241,10 +242,10 @@ func (s *publicationSync) describe(w papers.Work, entry int) Publication {
 	if entry >= 0 && entry < len(s.items) {
 		it := s.items[entry]
 		p.Key = it.Key
-		// The item's own author: it is the item that becomes public.
+		// The item's own details: it is the item that becomes public.
 		p.Author = cmp.Or(firstAuthor(creatorsOf(it)), p.Author)
-		p.Title = cmp.Or(p.Title, it.Data.Title)
-		p.Year = cmp.Or(p.Year, papers.Year(cmp.Or(it.Meta.ParsedDate, it.Data.Date)))
+		p.Title = cmp.Or(it.Data.Title, p.Title)
+		p.Year = cmp.Or(papers.Year(cmp.Or(it.Meta.ParsedDate, it.Data.Date)), p.Year)
 	}
 	p.Title = cmp.Or(p.Title, w.DOI)
 	return p

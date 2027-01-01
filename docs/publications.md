@@ -39,7 +39,7 @@ gotero publications sync -url https://example.edu/people/doe -author Doe -dry-ru
 
 The tool reads that one page and follows no links. It finds DOI links, `doi:` text, citation meta tags and arXiv links.
 
-A page can cite other people's papers, so `-author` is required. A paper from a page is added only when its record has a creator with that family name. Capitals and accents do not matter. Someone else with your name still matches, so read the `-dry-run` list first.
+A page can cite other people's papers, so `-author` is required. A paper from a page is added only when its record has an author with that family name. Editors and translators count only when a work has no author. Capitals and accents do not matter. Someone else with your name still matches, so read the `-dry-run` list first.
 
 Limits:
 
@@ -62,11 +62,11 @@ Repeat `-url` for more pages. You can use `-url` and `-orcid` together, and each
 
 Papers are matched by DOI. A paper with no DOI is matched by title and year. A preprint and its published version count as one paper, and the published version is preferred.
 
-A title alone does not make an item public. When no DOI ties an item of your library to a paper, the item is marked only if one of its creators has the family name of an author on the paper's DOI record, or your `-author` name. Otherwise the paper is added as a new item. It is skipped when there is no name to compare: the item has no creators, or the paper has no DOI record and you gave no `-author`.
+A title alone does not make an item public. When no DOI ties an item of your library to a paper, the item is marked only if one of its authors has the family name of an author on the paper's DOI record, or your `-author` name. Otherwise the paper is added as a new item. It is skipped when there is no name to compare: the item has no creators, or the paper has no DOI record and you gave no `-author`.
 
 Details come from the DOI record at doi.org. A paper with no DOI gets the title, type, year and link from ORCID.
 
-The tool prints each paper as `added`, `marked`, `already there`, `skipped` or `failed`, with its first author and year, then the totals. One failed paper does not stop the others. The exit status is 1 if any paper failed.
+The tool prints each paper as `added`, `marked`, `already there`, `skipped` or `failed`, with its first author and year, then the totals. For a paper your library already has, these are the details of your item. One failed paper does not stop the others. The exit status is 1 if any paper failed.
 
 The tool remembers the papers it has seen in your library, on this computer. That is how a paper you removed stays removed. To let sync add it again, delete `known` from the [settings file](cli.md#saved-sign-in).
 

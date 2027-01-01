@@ -142,6 +142,24 @@ func TestHasCreatorMatchesTheFamilyName(t *testing.T) {
 	}
 }
 
+// An editor or translator is not an author of the paper, except of a work that
+// has nobody else, such as an edited book.
+func TestHasCreatorIgnoresEditorsOfSomeoneElsesPaper(t *testing.T) {
+	lee := Meta{Creators: []Creator{{Type: "author", Last: "Lee"}}}
+	for _, role := range []string{"editor", "seriesEditor", "translator", "contributor"} {
+		chapter := Meta{Creators: []Creator{{Type: role, Last: "Lee"}, {Type: "author", Last: "Stranger"}}}
+		if chapter.HasCreator("Lee") || chapter.SharesCreator(lee) || lee.SharesCreator(chapter) {
+			t.Errorf("a %s counts as an author", role)
+		}
+		if !chapter.HasCreator("Stranger") {
+			t.Errorf("the author beside a %s does not count", role)
+		}
+		if edited := (Meta{Creators: chapter.Creators[:1]}); !edited.HasCreator("Lee") || !edited.SharesCreator(lee) {
+			t.Errorf("a work with only a %s belongs to nobody", role)
+		}
+	}
+}
+
 // DataCite answers "article-journal" for datasets and software too.
 func TestLookupTakesTheSourcesHintOnlyForAVagueType(t *testing.T) {
 	serve(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
