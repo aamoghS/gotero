@@ -13,7 +13,7 @@ gotero publications sync -orcid 0000-0002-1825-0097 -dry-run
 gotero publications sync -orcid 0000-0002-1825-0097
 ```
 
-The iD can also be the full `https://orcid.org/` address. After a sync the tool remembers it, so later runs need no flag.
+The iD can also be the full `https://orcid.org/` address. After a sync the tool remembers it, so later runs need no flag. It remembers it for that library only. Another account, or another Zotero desktop with `-local`, has to give its own.
 
 ```sh
 gotero publications sync

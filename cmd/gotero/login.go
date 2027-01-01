@@ -139,7 +139,7 @@ func loginCmd(ctx context.Context, g *globals, args []string, out io.Writer) err
 	}
 	// The account just signed in, whatever the environment says.
 	g.apiKey, g.user, g.group, g.userSet, g.groupSet, g.noSaved = key, userID, "", true, false, true
-	offerPublications(ctx, g, saved, ki.DisplayName, ask, out)
+	offerPublications(ctx, g, ki.DisplayName, ask, out)
 	return nil
 }
 
@@ -211,7 +211,7 @@ func loginLocal(ctx context.Context, g *globals, ask *prompter, out io.Writer) e
 	}
 	fmt.Fprintln(out, "Saved the local API key. -local commands can now write.")
 	g.localKey = k.Key
-	offerPublications(ctx, g, saved, "", ask, out)
+	offerPublications(ctx, g, "", ask, out)
 	return nil
 }
 
@@ -236,6 +236,12 @@ func logoutCmd(ctx context.Context, g *globals, args []string, out io.Writer) er
 		return nil
 	}
 	if saved.APIKey == "" && saved.LocalKey == "" {
+		// A sync with a key from the environment saves its sources too.
+		if saved.ORCID != "" || len(saved.URLs) > 0 {
+			if err := saveSettings(settings{Known: saved.Known}); err != nil {
+				return err
+			}
+		}
 		fmt.Fprintln(out, "not signed in")
 		return nil
 	}

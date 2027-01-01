@@ -23,7 +23,8 @@ type settings struct {
 	ORCID    string   `json:"orcid,omitempty"`
 	URLs     []string `json:"urls,omitempty"`
 	Author   string   `json:"author,omitempty"`
-	Known    []string `json:"known,omitempty"` // PublicationReport.Known
+	Library  string   `json:"library,omitempty"` // the library ORCID, URLs and Author are for
+	Known    []string `json:"known,omitempty"`   // PublicationReport.Known
 }
 
 func settingsPath() (string, error) {

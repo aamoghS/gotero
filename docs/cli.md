@@ -67,7 +67,7 @@ read -rs ZOTERO_API_KEY && export ZOTERO_API_KEY
 
 ## Saved sign-in
 
-[`gotero login`](#login) saves your key and user ID, and [`publications sync`](publications.md) saves where it looks for your papers. They are in this file.
+[`gotero login`](#login) saves your key and user ID, and [`publications sync`](publications.md) saves where it looks for your papers, with the library they are for. They are in this file.
 
 | System | File |
 | --- | --- |

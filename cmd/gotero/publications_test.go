@@ -51,7 +51,7 @@ func TestPublicationsSyncSavesTheSource(t *testing.T) {
 		t.Fatalf("exit %d: %s%s", code, out, errs)
 	}
 	got := readConfig(t, path)
-	if got.ORCID != testORCID || len(got.Known) != 1 || got.APIKey != savedKey {
+	if got.ORCID != testORCID || got.Library != "users/42" || len(got.Known) != 1 || got.APIKey != savedKey {
 		t.Errorf("saved %+v", got)
 	}
 
@@ -284,5 +284,55 @@ func TestPublicationsSyncPrintsNoTotalsWhenNothingWasCompared(t *testing.T) {
 	serveSources(t, "First")
 	if code, out, errs := runCLI(t, "publications", "sync", "-orcid", testORCID, "-dry-run"); code != 1 || out != "" {
 		t.Fatalf("exit %d: %q %s", code, out, errs)
+	}
+}
+
+// Saved sources say whose papers to publish, so they are used only for the
+// library they were saved for.
+func TestPublicationsSyncUsesSourcesOnlyForTheirLibrary(t *testing.T) {
+	sources := func(library string) string {
+		return `{"apiKey":"` + savedKey + `","userID":"42","localKey":"L","orcid":"` + testORCID + `","library":"` + library + `"}`
+	}
+	for name, tt := range map[string]struct {
+		saved string
+		args  []string
+		env   string // ZOTERO_USER_ID
+		used  bool
+	}{
+		"same account":        {saved: sources("users/42"), used: true},
+		"another account":     {saved: sources("users/42"), env: "7"},
+		"cloud, used locally": {saved: sources("users/42"), args: []string{"-local"}},
+		"same desktop":        {saved: sources("local/SERVER01"), args: []string{"-local"}, used: true},
+		"another desktop":     {saved: sources("local/OTHER"), args: []string{"-local"}},
+		"desktop, used cloud": {saved: sources("local/SERVER01")},
+		"saved for none":      {saved: `{"apiKey":"` + savedKey + `","userID":"42","orcid":"` + testORCID + `"}`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			path := useConfig(t)
+			writeConfig(t, path, tt.saved)
+			serveZotero(t)
+			s := serveSources(t, "First")
+			t.Setenv("ZOTERO_USER_ID", tt.env)
+			code, out, errs := runCLI(t, append(tt.args, "publications", "sync", "-dry-run")...)
+			if used := len(s.requests()) > 0; used != tt.used {
+				t.Fatalf("used the saved sources: %v, want %v (exit %d: %s%s)", used, tt.used, code, out, errs)
+			}
+			if !tt.used && (code != 1 || !strings.Contains(errs, "no source")) {
+				t.Errorf("exit %d: %s%s", code, out, errs)
+			}
+		})
+	}
+}
+
+func TestLogoutForgetsSourcesWithoutASavedKey(t *testing.T) {
+	path := useConfig(t)
+	writeConfig(t, path, `{"orcid":"`+testORCID+`","urls":["https://example.org/p"],"author":"Doe","library":"users/42","known":["users/42 {}"]}`)
+	z := serveZotero(t)
+	code, out, errs := runCLI(t, "logout")
+	if code != 0 || !strings.Contains(out, "not signed in") || len(z.requests()) != 0 {
+		t.Fatalf("exit %d: %s%s", code, out, errs)
+	}
+	if got := readConfig(t, path); got.ORCID != "" || got.URLs != nil || got.Author != "" || len(got.Known) != 1 {
+		t.Errorf("left %+v", got)
 	}
 }

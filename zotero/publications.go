@@ -135,6 +135,24 @@ func (c *Client) SyncPublications(ctx context.Context, o PublicationOptions) (Pu
 	return s.rep, errors.Join(sourceErr, writeErr)
 }
 
+// PublicationLibrary names the library SyncPublications writes to, as the
+// strings of PublicationReport.Known file it. Keep it with anything saved for
+// one library, such as its ORCID iD. In local mode the library ID is always 0,
+// so it asks Zotero for the server ID. It needs a user library.
+func (c *Client) PublicationLibrary(ctx context.Context) (string, error) {
+	if c.lib.Type != UserLibrary {
+		return "", ErrNotUserLib
+	}
+	if !c.local {
+		return "users/" + c.lib.ID, nil
+	}
+	id, err := c.localServerID(ctx)
+	if err != nil {
+		return "", err
+	}
+	return "local/" + id, nil
+}
+
 // publicationWrite is a paper waiting to be written, as plan entry entry.
 type publicationWrite struct {
 	entry int
@@ -152,14 +170,10 @@ type publicationSync struct {
 
 // readPublications loads the top-level items and the trash into a plan.
 func (c *Client) readPublications(ctx context.Context, known []string) (*publicationSync, error) {
-	// Removals are remembered per library. In local mode the ID is always 0, so
-	// the Zotero instance stands in for it.
-	scope := "users/" + c.lib.ID
-	if c.local {
-		scope = "local"
-		if id, err := c.localServerID(ctx); err == nil {
-			scope += "/" + id
-		}
+	// Removals are remembered per library.
+	scope, err := c.PublicationLibrary(ctx)
+	if err != nil {
+		scope = "local" // a Zotero without a server ID, which cannot be written to
 	}
 	s := &publicationSync{plan: papers.NewPlan(scope, known), rep: PublicationReport{Known: known}}
 	for it, err := range c.Top(nil).All(ctx) {

@@ -70,16 +70,16 @@ func syncCmd(ctx context.Context, g *globals, args []string, out io.Writer) erro
 	if err := checkSources(&o, *name, *every); err != nil {
 		return err
 	}
-	saved, err := loadSettings()
+	c, err := g.client()
 	if err != nil {
 		return err
 	}
 	if o.ORCID == "" && len(o.URLs) == 0 && *name == "" {
+		saved, err := settingsFor(ctx, c)
+		if err != nil {
+			return err
+		}
 		o.ORCID, o.URLs, o.Author = saved.ORCID, saved.URLs, cmp.Or(o.Author, saved.Author)
-	}
-	c, err := g.client()
-	if err != nil {
-		return err
 	}
 	switch {
 	case o.ORCID == "" && len(o.URLs) == 0:
@@ -91,6 +91,23 @@ func syncCmd(ctx context.Context, g *globals, args []string, out io.Writer) erro
 		return syncEvery(ctx, g, c, o, *every, out)
 	}
 	return syncOnce(ctx, g, c, o, out)
+}
+
+// settingsFor loads the settings, without the publication sources unless they
+// were saved for c's library.
+func settingsFor(ctx context.Context, c *zotero.Client) (settings, error) {
+	s, err := loadSettings()
+	if err != nil || s.ORCID == "" && len(s.URLs) == 0 {
+		return s, err
+	}
+	library, err := c.PublicationLibrary(ctx)
+	if err != nil {
+		return s, err
+	}
+	if s.Library != library {
+		s.ORCID, s.URLs, s.Author = "", nil, ""
+	}
+	return s, nil
 }
 
 // checkSources refuses bad flags before anything is requested.
@@ -143,8 +160,10 @@ func syncOnce(ctx context.Context, g *globals, c *zotero.Client, o zotero.Public
 				saved.Known = append(saved.Known, k)
 			}
 		}
-		// The sources are remembered once they have worked.
+		// The sources are remembered, for this library, once they have worked.
 		if err == nil {
+			// The run that just worked has asked for the server ID already.
+			saved.Library, _ = c.PublicationLibrary(ctx)
 			saved.ORCID, saved.URLs, saved.Author = o.ORCID, o.URLs, o.Author
 		}
 		if saveErr := saveSettings(saved); saveErr != nil {
@@ -298,12 +317,16 @@ func splitName(name string) (given, family string, ok bool) {
 }
 
 // offerPublications is the question login ends with. It never fails a login.
-func offerPublications(ctx context.Context, g *globals, saved settings, displayName string, ask *prompter, out io.Writer) {
-	if !interactive() || saved.ORCID != "" || len(saved.URLs) > 0 {
+func offerPublications(ctx context.Context, g *globals, displayName string, ask *prompter, out io.Writer) {
+	if !interactive() {
 		return
 	}
 	c, err := g.client()
+	var saved settings
 	if err == nil {
+		saved, err = settingsFor(ctx, c)
+	}
+	if err == nil && saved.ORCID == "" && len(saved.URLs) == 0 {
 		err = findAndSync(ctx, g, c, zotero.PublicationOptions{}, displayName, ask, out)
 	}
 	if err != nil && ctx.Err() == nil {
