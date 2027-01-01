@@ -128,12 +128,16 @@ func oauthLogin(ctx context.Context, stderr io.Writer, clientKey, clientSecret s
 		return "", "", "", err
 	}
 	token := request.Get("oauth_token")
+	if token == "" {
+		return "", "", "", errors.New("zotero.org gave an unexpected answer to the sign-in request")
+	}
 
+	// The callback sends the verifier, or "" when access was not given.
 	answer := make(chan string, 1)
 	var once sync.Once
 	srv := &http.Server{ReadHeaderTimeout: 10 * time.Second, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()
-		if r.Method != http.MethodGet || r.URL.Path != path || q.Get("oauth_token") != token || q.Get("oauth_verifier") == "" {
+		if r.Method != http.MethodGet || r.URL.Path != path || q.Get("oauth_token") != token {
 			http.NotFound(w, r)
 			return
 		}
@@ -143,9 +147,13 @@ func oauthLogin(ctx context.Context, stderr io.Writer, clientKey, clientSecret s
 			http.NotFound(w, r)
 			return
 		}
+		verifier, page := q.Get("oauth_verifier"), "Signed in. You can close this tab."
+		if verifier == "" {
+			page = "gotero was not given access. You can close this tab."
+		}
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-		io.WriteString(w, "Signed in. You can close this tab.")
-		answer <- q.Get("oauth_verifier")
+		io.WriteString(w, page)
+		answer <- verifier
 	})}
 	go srv.Serve(ln)
 	// Shutdown lets the page reach the browser before the program moves on.
@@ -172,6 +180,9 @@ func oauthLogin(ctx context.Context, stderr io.Writer, clientKey, clientSecret s
 		return "", "", "", fmt.Errorf("no answer from the browser in %s; run 'gotero login' again", loginTimeout)
 	}
 	stop()
+	if verifier == "" {
+		return "", "", "", errors.New("the sign-in was not approved at zotero.org")
+	}
 
 	access, err := signer.post(ctx, zoteroWeb+"/oauth/access", token, request.Get("oauth_token_secret"), url.Values{"oauth_verifier": {verifier}})
 	if err != nil {

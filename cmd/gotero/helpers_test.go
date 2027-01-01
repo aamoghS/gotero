@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -118,6 +119,8 @@ type fakeZoteroWeb struct {
 	deleteStatus int
 	writeStatus  int
 	readStatus   int // non-zero answers every item listing with this status
+
+	accessAsked atomic.Int32 // requests for an OAuth access token
 
 	mu      sync.Mutex
 	reqs    []seen

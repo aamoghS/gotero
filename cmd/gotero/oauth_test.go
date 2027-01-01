@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -104,6 +105,7 @@ func serveOAuth(t *testing.T, z *fakeZoteroWeb) (callback func() string) {
 		io.WriteString(w, "oauth_token="+requestToken+"&oauth_token_secret="+tokenSecret+"&oauth_callback_confirmed=true")
 	})
 	mux.HandleFunc("POST /oauth/access", func(w http.ResponseWriter, r *http.Request) {
+		z.accessAsked.Add(1)
 		p := oauthHeader(t, r, srv.URL, tokenSecret)
 		if p.Get("oauth_token") != requestToken || p.Get("oauth_verifier") != verifier {
 			w.WriteHeader(http.StatusUnauthorized)
@@ -156,7 +158,7 @@ func TestLoginWithOAuth(t *testing.T) {
 	callback := serveOAuth(t, z)
 	var opened string
 	answer := browser(t, callback, &opened,
-		"?oauth_token=Wrong&oauth_verifier=x", "?oauth_token="+requestToken, "/other"+approved, approved)
+		"?oauth_token=Wrong&oauth_verifier=x", "/other"+approved, approved)
 	code, out, errs := runCLI(t, "login")
 	if code != 0 {
 		t.Fatalf("exit %d: %s", code, errs)
@@ -232,4 +234,59 @@ func TestLoginWithOAuthFailures(t *testing.T) {
 			t.Fatalf("exit %d: %s", code, errb.String())
 		}
 	})
+}
+
+// Zotero sends the browser back without a verifier when access is not given.
+func TestLoginWithOAuthDenied(t *testing.T) {
+	path := useConfig(t)
+	z := serveZotero(t)
+	callback := serveOAuth(t, z)
+	set(t, &loginTimeout, 2*time.Second)
+	var opened string
+	answer := browser(t, callback, &opened, "?oauth_token="+requestToken)
+	code, out, errs := runCLI(t, "login")
+	if code != 1 || !strings.Contains(errs, "not approved") || strings.Contains(out, "Signed in") {
+		t.Fatalf("exit %d: %s%s", code, out, errs)
+	}
+	if got := <-answer; got != "200 OK gotero was not given access. You can close this tab." {
+		t.Errorf("callback answered %q", got)
+	}
+	if z.accessAsked.Load() != 0 || readConfig(t, path).APIKey != "" {
+		t.Error("went on after the refusal")
+	}
+}
+
+// A callback for another request token changes nothing: gotero keeps waiting.
+func TestLoginWithOAuthWrongToken(t *testing.T) {
+	path := useConfig(t)
+	z := serveZotero(t)
+	callback := serveOAuth(t, z)
+	ctx, cancel := context.WithCancel(t.Context())
+	var answers []string
+	set(t, &openBrowser, func(string) error {
+		go func() {
+			defer cancel() // the user gives up
+			for _, q := range []string{"?oauth_token=Wrong&oauth_verifier=" + verifier, "?oauth_token=Wrong", "?oauth_verifier=" + verifier} {
+				resp, err := http.Get(callback() + q)
+				if err != nil {
+					t.Error(err)
+					return
+				}
+				resp.Body.Close()
+				answers = append(answers, resp.Status)
+			}
+		}()
+		return nil
+	})
+	var out, errb bytes.Buffer
+	if code := run(ctx, []string{"login"}, &out, &errb); code != 1 || !strings.Contains(errb.String(), "canceled") {
+		t.Fatalf("exit %d: %s", code, errb.String())
+	}
+	<-ctx.Done()
+	if !slices.Equal(answers, []string{"404 Not Found", "404 Not Found", "404 Not Found"}) {
+		t.Errorf("answers %q", answers)
+	}
+	if z.accessAsked.Load() != 0 || readConfig(t, path).APIKey != "" {
+		t.Error("accepted a wrong token")
+	}
 }
