@@ -46,6 +46,13 @@ func TestSanitizeFilenameTruncatesOnRuneBoundaryKeepingExtension(t *testing.T) {
 	}
 }
 
+func TestSanitizeFilenameDropsAnOverlongExtension(t *testing.T) {
+	got := SanitizeFilename(strings.Repeat("a", 300)+"."+strings.Repeat("b", 20), "F")
+	if len(got) > maxNameBytes || strings.Contains(got, ".") {
+		t.Fatalf("got %q (%d bytes), want a truncated name without the long extension", got, len(got))
+	}
+}
+
 func TestSanitizeDirNameKeepsCollectionNamesReadable(t *testing.T) {
 	tests := []struct{ in, want string }{
 		{"Machine Learning", "Machine Learning"},

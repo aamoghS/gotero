@@ -187,6 +187,37 @@ func TestManifestEntriesWithUnsafeNamesAreIgnored(t *testing.T) {
 	}
 }
 
+func TestWriteFileStoresMatchingContentAndRejectsABadChecksum(t *testing.T) {
+	dir := t.TempDir()
+	f := newTestFolder(t, dir)
+	if f.Dir() != dir {
+		t.Fatalf("Dir = %q, want %q", f.Dir(), dir)
+	}
+	if err := f.WriteFile("paper.pdf", strings.NewReader("pdf-bytes"), sum("pdf-bytes")); err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.ReadFile(filepath.Join(dir, "paper.pdf"))
+	if err != nil || string(got) != "pdf-bytes" {
+		t.Fatalf("wrote %q, %v", got, err)
+	}
+	if err := f.WriteFile("bad.pdf", strings.NewReader("pdf-bytes"), sum("other")); err == nil {
+		t.Fatal("checksum mismatch succeeded")
+	}
+	if _, err := os.Stat(filepath.Join(dir, "bad.pdf")); !os.IsNotExist(err) {
+		t.Fatal("a failed write left bad.pdf behind")
+	}
+}
+
+func TestOpenStoreRefusesAFilePath(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "not-a-dir")
+	if err := os.WriteFile(path, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := OpenStore(path); err == nil {
+		t.Fatal("OpenStore succeeded on a file")
+	}
+}
+
 func listNames(t *testing.T, dir string) []string {
 	t.Helper()
 	entries, err := os.ReadDir(dir)
