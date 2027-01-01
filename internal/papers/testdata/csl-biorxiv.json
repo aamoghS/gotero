@@ -1,0 +1,35 @@
+{
+ "type": "posted-content",
+ "subtype": "preprint",
+ "title": "A SARS-CoV-2-Human Protein-Protein Interaction Map Reveals Drug Targets and Potential Drug-Repurposing",
+ "subtitle": [],
+ "container-title": [],
+ "publisher": "openRxiv",
+ "institution": [
+  {
+   "name": "bioRxiv"
+  }
+ ],
+ "issued": {
+  "date-parts": [
+   [
+    2020,
+    3,
+    22
+   ]
+  ]
+ },
+ "URL": "http://dx.doi.org/10.1101/2020.03.22.002386",
+ "DOI": "10.1101/2020.03.22.002386",
+ "author": [
+  {
+   "family": "Gordon",
+   "given": "David E."
+  },
+  {
+   "family": "Jang",
+   "given": "Gwendolyn M."
+  }
+ ],
+ "abstract": "<jats:title>ABSTRACT</jats:title>\n                <jats:p>\n                  An outbreak of the novel coronavirus SARS-CoV-2, the causative agent of COVID-19 re end.</jats:p>"
+}
