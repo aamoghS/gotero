@@ -534,3 +534,22 @@ func TestSyncPublicationsMarksOnATitleOnlyWithAnAuthorInCommon(t *testing.T) {
 		})
 	}
 }
+
+// An item with the paper's DOI is the paper, wherever it comes in the listing.
+func TestSyncPublicationsPrefersTheItemWithTheDOI(t *testing.T) {
+	const title = "Deep learning: a survey"
+	serveSources(t, &sources{orcid: orcidRecord(orcidPaper{kind: "journal-article", title: title, year: "2020", dois: []string{"10.1000/mine"}}),
+		csl: map[string]string{"10.1000/mine": cslRecord("journal-article", title, "Wang", 2020)}})
+	z := &fakeZotero{top: []any{
+		libraryItem("STRANGER", 9, map[string]any{"title": title, "date": "2020", "creators": by("Wang")}),
+		libraryItem("EXACTDOI", 4, map[string]any{"title": title, "date": "2020", "DOI": "10.1000/mine", "creators": by("Wang")}),
+	}}
+	// With Author the stranger's item matches by title before anything is looked up.
+	rep, err := syncEnv(t, z).SyncPublications(t.Context(), PublicationOptions{ORCID: testORCID, Author: "Wang"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rep.Marked) != 1 || rep.Marked[0].Key != "EXACTDOI" || len(z.written) != 1 || z.written[0]["key"] != "EXACTDOI" {
+		t.Fatalf("marked %+v, wrote %v", rep.Marked, z.written)
+	}
+}

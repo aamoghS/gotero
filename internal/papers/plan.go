@@ -73,7 +73,9 @@ func (p *Plan) Decide(id ID, byAuthor func(j int) (same, known bool)) (v Verdict
 				continue
 			}
 		}
-		if i < 0 || e.published && !p.library[i].published {
+		// A published entry comes first, then one that shares the DOI.
+		if i < 0 || e.published && !p.library[i].published ||
+			e.published == p.library[i].published && e.id.sharesDOI(id) && !p.library[i].id.sharesDOI(id) {
 			i = j
 		}
 	}
