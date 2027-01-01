@@ -409,3 +409,52 @@ func TestSyncPublicationsThroughTheLocalAPI(t *testing.T) {
 		t.Errorf("write %s %v", last.Path, last.Header)
 	}
 }
+
+// A page often names a paper twice, by DOI and by arXiv link. Their titles,
+// which tie them together, are known only after the lookups.
+func TestSyncPublicationsReportsAPagePaperOnce(t *testing.T) {
+	s := serveSources(t, &sources{
+		page: `<a href="https://doi.org/10.1000/cited">x</a> <a href="https://arxiv.org/abs/2001.00002">x</a>`,
+		csl: map[string]string{
+			"10.1000/cited":             cslRecord("journal-article", "Cited", "Smith", 2021),
+			"10.48550/arxiv.2001.00002": cslRecord("article", "Cited", "Smith", 2020),
+		},
+	})
+	rep, err := syncEnv(t, &fakeZotero{}).SyncPublications(t.Context(), PublicationOptions{URLs: []string{s.url + "/pubs"}, Author: "Doe"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantTitles(t, "Skipped", rep.Skipped, "Cited")
+	wantTitles(t, "Added", rep.Added)
+}
+
+// Someone else's paper under the title of yours is not yours.
+func TestSyncPublicationsNeverSwapsInAnotherAuthorsPaper(t *testing.T) {
+	s := serveSources(t, &sources{
+		orcid: orcidRecord(orcidPaper{kind: "report", title: "Introduction", year: "2021"}),
+		page:  `<a href="https://doi.org/10.1000/theirs">x</a>`,
+		csl:   map[string]string{"10.1000/theirs": cslRecord("journal-article", "Introduction", "Smith", 2021)},
+	})
+	z := &fakeZotero{}
+	rep, err := syncEnv(t, z).SyncPublications(t.Context(), PublicationOptions{ORCID: testORCID, URLs: []string{s.url + "/pubs"}, Author: "Doe"})
+	if err != nil || len(rep.Added) != 1 || len(z.written) != 1 {
+		t.Fatalf("got %+v, %v", rep, err)
+	}
+	if z.written[0]["itemType"] != "report" || z.written[0]["DOI"] != nil {
+		t.Errorf("wrote %v", z.written[0])
+	}
+}
+
+// Your own paper, without a DOI on ORCID, takes the details of the page's DOI.
+func TestSyncPublicationsTakesTheDOIAPageGivesYourPaper(t *testing.T) {
+	s := serveSources(t, &sources{
+		orcid: orcidRecord(orcidPaper{kind: "report", title: "Reefs", year: "2021"}),
+		page:  `<a href="https://doi.org/10.1000/reefs">x</a>`,
+		csl:   map[string]string{"10.1000/reefs": cslRecord("journal-article", "Reefs", "Doe", 2021)},
+	})
+	z := &fakeZotero{}
+	rep, err := syncEnv(t, z).SyncPublications(t.Context(), PublicationOptions{ORCID: testORCID, URLs: []string{s.url + "/pubs"}, Author: "Doe"})
+	if err != nil || len(rep.Added) != 1 || len(z.written) != 1 || z.written[0]["DOI"] != "10.1000/reefs" {
+		t.Fatalf("got %+v, %v, wrote %v", rep, err, z.written)
+	}
+}

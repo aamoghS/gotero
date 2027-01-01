@@ -54,6 +54,7 @@ const arxivPrefix = "10.48550/arxiv."
 
 var (
 	doiRE       = regexp.MustCompile(`^10\.\d{4,9}(\.\d+)*/\S+$`)
+	versionedRE = regexp.MustCompile(`^(10\.1101/[\d.]+)v\d+$`) // bioRxiv, medRxiv
 	doiPrefixRE = regexp.MustCompile(`(?i)^(doi:\s*|(https?://)?(dx\.)?doi\.org/)`)
 	arxivRE     = regexp.MustCompile(`(?i)^(?:arxiv:\s*|(?:https?://)?(?:www\.|export\.)?arxiv\.org/(?:abs|pdf)/)(\d{4}\.\d{4,5}|[a-z-]+(?:\.[a-z]{2})?/\d{7})(?:v\d+)?(?:\.pdf)?(?:[?#].*)?$`)
 	yearRE      = regexp.MustCompile(`\b(1[5-9]|20)\d\d\b`)
@@ -69,6 +70,9 @@ func CleanDOI(s string) string {
 		}
 	}
 	s = trimPunctuation(s)
+	if m := versionedRE.FindStringSubmatch(s); m != nil {
+		s = m[1]
+	}
 	if len(s) > 256 || !doiRE.MatchString(s) || strings.ContainsFunc(s, unicode.IsControl) {
 		return ""
 	}

@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"slices"
 
 	"github.com/aamoghS/gotero/v3/internal/papers"
 )
@@ -79,7 +78,7 @@ func (c *Client) SyncPublications(ctx context.Context, o PublicationOptions) (Pu
 	// Settle what the listing itself answers, then look up only the rest.
 	var pending []papers.Work
 	for _, w := range works {
-		if !s.settle(w, o.Author, false) {
+		if !s.settle(w, false) {
 			pending = append(pending, w)
 		}
 	}
@@ -87,28 +86,31 @@ func (c *Client) SyncPublications(ctx context.Context, o PublicationOptions) (Pu
 	if err := ctx.Err(); err != nil {
 		return rep, err
 	}
-	// Published versions first, so that one is kept rather than a preprint.
-	order := make([]int, len(pending))
-	for i := range order {
-		order[i] = i
-	}
-	slices.SortStableFunc(order, func(a, b int) int {
-		rank := func(i int) int {
-			if pending[i].ID.Preprint {
-				return 1
-			}
-			return 0
-		}
-		return cmp.Compare(rank(a), rank(b))
-	})
-	for _, i := range order {
-		if errs[i] != nil {
-			p := s.describe(pending[i], -1)
+	// Papers that only a page lists and that lack the author's name are set
+	// apart first, so that none of them is merged into one of the user's.
+	var mine, others []papers.Work
+	for i, w := range pending {
+		switch {
+		case errs[i] != nil:
+			p := s.describe(w, -1)
 			p.Err = errs[i]
 			s.rep.Failed = append(s.rep.Failed, p)
-			continue
+		case w.FromPage && !w.Meta.HasCreator(o.Author):
+			others = append(others, w)
+		default:
+			mine = append(mine, w)
 		}
-		s.settle(pending[i], o.Author, true)
+	}
+	// The versions of a paper share a title, which is known only now.
+	for _, w := range papers.Merge(mine) {
+		s.settle(w, true)
+	}
+	for _, w := range papers.Merge(others) {
+		if verdict, i := s.plan.Decide(w.ID); verdict != papers.Merged {
+			p := s.describe(w, i)
+			p.Reason = fmt.Sprintf("no creator has the family name %q", o.Author)
+			s.rep.Skipped = append(s.rep.Skipped, p)
+		}
 	}
 
 	if o.DryRun {
@@ -200,7 +202,7 @@ func (s *publicationSync) describe(w papers.Work, entry int) Publication {
 
 // settle decides one paper. It reports false for a paper that first needs its
 // metadata: a new one, or one that only a web page says is yours.
-func (s *publicationSync) settle(w papers.Work, author string, lookedUp bool) bool {
+func (s *publicationSync) settle(w papers.Work, lookedUp bool) bool {
 	verdict, i := s.plan.Decide(w.ID)
 	p := s.describe(w, i)
 	skip := func(reason string) {
@@ -224,10 +226,6 @@ func (s *publicationSync) settle(w papers.Work, author string, lookedUp bool) bo
 	}
 	if !lookedUp && (w.FromPage || verdict == papers.Add) {
 		return false
-	}
-	if w.FromPage && !w.Meta.HasCreator(author) {
-		skip(fmt.Sprintf("no creator has the family name %q", author))
-		return true
 	}
 	write := publicationWrite{entry: s.plan.Take(i, w.ID), paper: p}
 	if verdict == papers.Mark {

@@ -48,8 +48,8 @@ func (m Meta) HasCreator(family string) bool {
 	})
 }
 
-// Merge folds works that are the same paper into one. An ORCID listing wins
-// over a web page, and a published version over a preprint.
+// Merge folds works that are the same paper into one. The record that says
+// most is kept, and of two that were looked up, the published version.
 func Merge(works []Work) []Work {
 	var out []Work
 	for _, w := range works {
@@ -59,11 +59,20 @@ func Merge(works []Work) []Work {
 			continue
 		}
 		keep, other := out[i], w
-		if keep.FromPage && !w.FromPage || keep.FromPage == w.FromPage && keep.ID.Preprint && !w.ID.Preprint {
-			keep, other = w, out[i]
+		if better(keep, other) {
+			keep, other = other, keep
 		}
 		keep.ID = keep.ID.Merge(other.ID)
+		keep.FromPage = keep.FromPage && other.FromPage
 		out[i] = keep
 	}
 	return out
+}
+
+// better reports whether b is a better record of the paper than a.
+func better(a, b Work) bool {
+	if a.Meta.Title == "" || b.Meta.Title == "" {
+		return a.Meta.Title == "" && (b.Meta.Title != "" || a.FromPage && !b.FromPage)
+	}
+	return b.DOI != "" && (a.DOI == "" || a.ID.Preprint && !b.ID.Preprint)
 }

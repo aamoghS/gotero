@@ -111,3 +111,17 @@ func TestMergeKeepsOnePerPaper(t *testing.T) {
 		}
 	}
 }
+
+// bioRxiv and medRxiv DOIs carry no version, though their page addresses do.
+func TestDOIDropsAPreprintVersion(t *testing.T) {
+	for in, want := range map[string]string{
+		"10.1101/2022.11.28.516756v1":       "10.1101/2022.11.28.516756",
+		"https://doi.org/10.1101/865063v12": "10.1101/865063",
+		"10.1101/gr.123456.111":             "10.1101/gr.123456.111",
+		"10.1000/2022.11.28.516756v1":       "10.1000/2022.11.28.516756v1",
+	} {
+		if got := DOI(in); got != want {
+			t.Errorf("DOI(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
