@@ -50,7 +50,7 @@ func (c *Client) CollectionVersions(ctx context.Context, p *Params) (map[string]
 }
 
 // AllCollections returns the collection tree below root with siblings sorted
-// by name. An empty root means the whole library. It reads every collection
+// by name, then key. An empty root means the whole library. It reads every collection
 // in one paginated listing and builds the tree locally. The first entry for a
 // key wins, and collections that are their own ancestor are left out, so the
 // result is always finite.
@@ -77,8 +77,8 @@ func (c *Client) AllCollections(ctx context.Context, root string) ([]*Collection
 	var below func(key string) []*CollectionNode
 	below = func(key string) []*CollectionNode {
 		linked[key] = true
-		slices.SortStableFunc(kids[key], func(a, b *CollectionNode) int {
-			return strings.Compare(strings.ToLower(a.Data.Name), strings.ToLower(b.Data.Name))
+		slices.SortFunc(kids[key], func(a, b *CollectionNode) int {
+			return cmp.Or(strings.Compare(strings.ToLower(a.Data.Name), strings.ToLower(b.Data.Name)), strings.Compare(a.Key, b.Key))
 		})
 		var out []*CollectionNode
 		for _, n := range kids[key] {

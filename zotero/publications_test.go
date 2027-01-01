@@ -92,12 +92,18 @@ type fakeZotero struct {
 	top, trash []any
 	refuse     string // title of an item whose write fails
 	status     int    // non-zero answers every write with this status
+	noID       int    // how many requests for the server ID fail first
 	rec        recorder
 	written    []map[string]any
 }
 
 func (z *fakeZotero) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	z.rec.wrap(func(w http.ResponseWriter, r *http.Request) {
+		if z.noID > 0 && !strings.Contains(r.URL.Path, "/items") {
+			z.noID--
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
 		w.Header().Set("Zotero-Server-ID", "SRV1")
 		list := func(items []any) {
 			w.Header().Set("Total-Results", strconv.Itoa(len(items)))
@@ -415,6 +421,23 @@ func TestSyncPublicationsThroughTheLocalAPI(t *testing.T) {
 	last := z.rec.all()[z.rec.count()-1]
 	if last.Path != "/users/0/items" || last.Header.Get("Zotero-API-Key") != "local-key" || last.Header.Get("Zotero-Server-ID") != "SRV1" {
 		t.Errorf("write %s %v", last.Path, last.Header)
+	}
+}
+
+// Removals are filed by server ID. When it cannot be read, a removed paper must
+// not come back.
+func TestSyncPublicationsKeepsRemovalsWithoutTheServerID(t *testing.T) {
+	serveSources(t, &sources{orcid: orcidRecord(orcidPaper{kind: "report", title: "New"})})
+	o := PublicationOptions{ORCID: testORCID}
+	rep, err := syncEnv(t, &fakeZotero{}, WithLocalKey("local-key")).SyncPublications(t.Context(), o)
+	if err != nil || len(rep.Known) != 1 {
+		t.Fatalf("got %+v, %v", rep, err)
+	}
+	o.Known = rep.Known
+	z := &fakeZotero{noID: 1}
+	again, err := syncEnv(t, z, WithLocalKey("local-key")).SyncPublications(t.Context(), o)
+	if err == nil || len(z.written) != 0 || !slices.Equal(again.Known, rep.Known) {
+		t.Errorf("got %+v, %v, wrote %v", again, err, z.written)
 	}
 }
 

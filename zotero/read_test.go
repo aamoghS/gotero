@@ -384,7 +384,7 @@ func TestAllCollectionsBreaksParentCycles(t *testing.T) {
 	}
 }
 
-func TestAllCollectionsKeepsServerOrderForEqualNames(t *testing.T) {
+func TestAllCollectionsSortsEqualNamesByKey(t *testing.T) {
 	var page []any
 	var want []string
 	for i := range 8 {
@@ -402,8 +402,9 @@ func TestAllCollectionsKeepsServerOrderForEqualNames(t *testing.T) {
 	for _, n := range tree {
 		got = append(got, n.Key)
 	}
+	slices.Sort(want)
 	if !slices.Equal(got, want) {
-		t.Fatalf("same-named collections came back as %v, want the server's order %v", got, want)
+		t.Fatalf("same-named collections came back as %v, want %v", got, want)
 	}
 }
 

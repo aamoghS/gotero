@@ -78,7 +78,7 @@ func (c *Client) SyncPublications(ctx context.Context, o PublicationOptions) (Pu
 	if len(works) == 0 {
 		return rep, sourceErr
 	}
-	s, err := c.readPublications(ctx, o.Known)
+	s, err := c.readPublications(ctx, o)
 	if err != nil {
 		return rep, errors.Join(sourceErr, err)
 	}
@@ -170,13 +170,18 @@ type publicationSync struct {
 }
 
 // readPublications loads the top-level items and the trash into a plan.
-func (c *Client) readPublications(ctx context.Context, known []string) (*publicationSync, error) {
+func (c *Client) readPublications(ctx context.Context, o PublicationOptions) (*publicationSync, error) {
 	// Removals are remembered per library.
 	scope, err := c.PublicationLibrary(ctx)
 	if err != nil {
-		scope = "local" // a Zotero without a server ID, which cannot be written to
+		// Without the library's name no removal would be recognized, and the
+		// papers would come back. A dry run only shows them.
+		if !o.DryRun {
+			return nil, err
+		}
+		scope = "local"
 	}
-	s := &publicationSync{plan: papers.NewPlan(scope, known), rep: PublicationReport{Known: known}}
+	s := &publicationSync{plan: papers.NewPlan(scope, o.Known), rep: PublicationReport{Known: o.Known}}
 	for it, err := range c.Top(nil).All(ctx) {
 		if err != nil {
 			return nil, err
