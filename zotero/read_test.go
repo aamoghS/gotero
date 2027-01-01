@@ -394,6 +394,29 @@ func TestAllCollectionsBreaksParentCycles(t *testing.T) {
 	}
 }
 
+func TestAllCollectionsKeepsServerOrderForEqualNames(t *testing.T) {
+	var page []any
+	var want []string
+	for i := range 8 {
+		key := fmt.Sprintf("SAME000%d", 7-i)
+		page, want = append(page, collectionJSON(key, "Thesis", "")), append(want, key)
+	}
+	env := newEnv(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, 200, page)
+	}))
+	tree, err := env.AllCollections(t.Context(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, n := range tree {
+		got = append(got, n.Key)
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("same-named collections came back as %v, want the server's order %v", got, want)
+	}
+}
+
 func TestSinceZeroIsSentExplicitly(t *testing.T) {
 	var got []url.Values
 	env := newEnv(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
