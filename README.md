@@ -19,7 +19,9 @@ The library needs Go 1.27.
 go get github.com/aamoghS/gotero/v3
 ```
 
-To install the command:
+To install the command, download the file for your system from the [latest release](https://github.com/aamoghS/gotero/releases/latest), unpack it, and run `gotero login` in that folder (`.\gotero login` in PowerShell, `./gotero login` on macOS and Linux). Your browser opens zotero.org, where you approve access. You need no API key and no Go.
+
+With Go you can build it instead. This build asks you to paste an API key, and opens the page that makes one.
 
 ```sh
 go install github.com/aamoghS/gotero/v3/cmd/gotero@latest

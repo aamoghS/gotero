@@ -5,6 +5,7 @@ import (
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha1"
+	_ "embed"
 	"encoding/base64"
 	"errors"
 	"fmt"
@@ -24,6 +25,11 @@ import (
 // The OAuth client of released binaries, set with -ldflags "-X
 // main.oauthClientKey=...". A secret inside a binary is not confidential.
 var oauthClientKey, oauthClientSecret string
+
+// signinPage is what the browser shows after zotero.org sends it back.
+//
+//go:embed signin.html
+var signinPage string
 
 var loginTimeout = 5 * time.Minute
 
@@ -149,12 +155,15 @@ func oauthLogin(ctx context.Context, stderr io.Writer, clientKey, clientSecret s
 			http.NotFound(w, r)
 			return
 		}
-		verifier, page := q.Get("oauth_verifier"), "Signed in. You can close this tab."
+		verifier, title, text := q.Get("oauth_verifier"), "Signed in", "You can close this tab."
 		if verifier == "" {
-			page = "gotero was not given access. You can close this tab."
+			title, text = "Not signed in", "gotero was not given access. You can close this tab."
 		}
-		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-		io.WriteString(w, page)
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("Referrer-Policy", "no-referrer")
+		w.Header().Set("Content-Security-Policy", "default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'")
+		strings.NewReplacer("{{title}}", title, "{{text}}", text).WriteString(w, signinPage)
 		answer <- verifier
 	})}
 	go srv.Serve(ln)

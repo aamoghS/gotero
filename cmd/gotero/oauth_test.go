@@ -167,7 +167,7 @@ func TestLoginWithOAuth(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("exit %d: %s", code, errs)
 	}
-	if got := <-answer; got != "200 OK Signed in. You can close this tab." {
+	if got := <-answer; !strings.HasPrefix(got, "200 OK ") || !strings.Contains(got, "<h1>Signed in</h1>") || strings.Contains(got, "{{") || strings.Contains(got, verifier) {
 		t.Errorf("callback answered %q", got)
 	}
 	u, err := url.Parse(callback())
@@ -270,7 +270,7 @@ func TestLoginWithOAuthDenied(t *testing.T) {
 	if code != 1 || !strings.Contains(errs, "not approved") || strings.Contains(out, "Signed in") {
 		t.Fatalf("exit %d: %s%s", code, out, errs)
 	}
-	if got := <-answer; got != "200 OK gotero was not given access. You can close this tab." {
+	if got := <-answer; !strings.HasPrefix(got, "200 OK ") || !strings.Contains(got, "<h1>Not signed in</h1>") {
 		t.Errorf("callback answered %q", got)
 	}
 	if z.accessAsked.Load() != 0 || readConfig(t, path).APIKey != "" {

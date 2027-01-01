@@ -4,13 +4,17 @@
 
 ## Install
 
-Install with Go 1.27 or later.
+1. Download the file for your system from the [latest release](https://github.com/aamoghS/gotero/releases/latest). There are builds for Linux, macOS, and Windows on amd64 and arm64.
+2. Unpack it and open a terminal in that folder.
+3. Run `./gotero login`, or `.\gotero login` in PowerShell, and approve access in your browser.
+
+To type `gotero` from any folder, move the program to a folder on your `PATH`.
+
+With Go 1.27 or later you can build it instead. [`login`](#login) in this build asks you to paste an API key.
 
 ```sh
 go install github.com/aamoghS/gotero/v3/cmd/gotero@latest
 ```
-
-You can also download a binary from the [releases page](https://github.com/aamoghS/gotero/releases). Releases have builds for Linux, macOS, and Windows on amd64 and arm64.
 
 ## Usage
 
