@@ -192,7 +192,7 @@ func authorizeCmd(ctx context.Context, g *globals, args []string, out io.Writer)
 	}
 	// AuthorizeLocal never sends a key; clearing it also keeps the client
 	// read-only, as the authorize request is its only write.
-	g.local, g.localKey = true, ""
+	g.local, g.localKey, g.noSaved = true, "", true
 	c, err := g.client()
 	if err != nil {
 		return err

@@ -1,0 +1,265 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"io"
+	"net/http"
+	"os"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+)
+
+const signedIn = `{"apiKey":"` + savedKey + `","userID":"42","username":"jane"}`
+
+func TestPublicationsList(t *testing.T) {
+	writeConfig(t, useConfig(t), signedIn)
+	z := serveZotero(t)
+	z.publications = []any{
+		map[string]any{"key": "AAAA1111", "data": map[string]any{"itemType": "journalArticle", "title": "Waves\t" + evil, "date": "2 May 2021", "DOI": "10.1000/w"}},
+		map[string]any{"key": "BBBB2222", "data": map[string]any{"itemType": "attachment", "title": "PDF", "parentItem": "AAAA1111"}},
+	}
+	code, out, errs := runCLI(t, "publications")
+	if code != 0 {
+		t.Fatalf("exit %d: %s", code, errs)
+	}
+	assertTerminalSafe(t, "list", out)
+	if lines := strings.Split(strings.TrimSpace(out), "\n"); len(lines) != 1 || !strings.HasPrefix(lines[0], `Waves\x09`) || !strings.HasSuffix(lines[0], "\t2021\t10.1000/w") {
+		t.Errorf("printed %q", out)
+	}
+}
+
+func TestPublicationsSyncSavesTheSource(t *testing.T) {
+	path := useConfig(t)
+	writeConfig(t, path, signedIn)
+	z := serveZotero(t)
+	serveSources(t, "First "+evil)
+
+	code, out, errs := runCLI(t, "publications", "sync", "-orcid", "https://orcid.org/"+testORCID, "-dry-run")
+	if code != 0 || !strings.Contains(out, "would add: First") || !strings.Contains(out, "would add 1") {
+		t.Fatalf("exit %d: %s%s", code, out, errs)
+	}
+	assertTerminalSafe(t, "dry run", out+errs)
+	if b, _ := os.ReadFile(path); string(b) != signedIn || len(z.writtenTitles()) != 0 {
+		t.Errorf("dry run wrote %s %v", b, z.writtenTitles())
+	}
+
+	code, out, errs = runCLI(t, "publications", "sync", "-orcid", testORCID)
+	if code != 0 || !strings.Contains(out, "added: First") || !strings.Contains(out, "added 1, marked 0, already there 0, skipped 0, failed 0") {
+		t.Fatalf("exit %d: %s%s", code, out, errs)
+	}
+	got := readConfig(t, path)
+	if got.ORCID != testORCID || len(got.Known) != 1 || got.APIKey != savedKey {
+		t.Errorf("saved %+v", got)
+	}
+
+	// No flag needed, and what is gone from the library stays gone.
+	code, out, errs = runCLI(t, "publications", "sync")
+	if code != 0 || !strings.Contains(out, "skipped: First") || len(z.writtenTitles()) != 1 {
+		t.Fatalf("exit %d: %s%s", code, out, errs)
+	}
+}
+
+func TestPublicationsSyncExitsNonZeroWhenAPaperFails(t *testing.T) {
+	path := useConfig(t)
+	writeConfig(t, path, signedIn)
+	z := serveZotero(t)
+	z.writeStatus = http.StatusForbidden
+	serveSources(t, "First")
+	code, out, errs := runCLI(t, "publications", "sync", "-orcid", testORCID)
+	if code != 1 || !strings.Contains(errs, "failed: First") || !strings.Contains(out, "failed 1") {
+		t.Fatalf("exit %d: %s%s", code, out, errs)
+	}
+	if got := readConfig(t, path); got.ORCID != "" || len(got.Known) != 0 {
+		t.Errorf("saved %+v after a failed run", got)
+	}
+}
+
+func TestPublicationsSyncFlags(t *testing.T) {
+	writeConfig(t, useConfig(t), signedIn)
+	z := serveZotero(t)
+	s := serveSources(t)
+	for name, tt := range map[string]struct {
+		args []string
+		want string
+	}{
+		"no source":         {nil, "-orcid"},
+		"bad iD":            {[]string{"-orcid", "0000-0002-1825-0098"}, "not an ORCID iD"},
+		"url alone":         {[]string{"-url", "https://example.org/p"}, "-author"},
+		"scholar":           {[]string{"-url", "https://scholar.google.com/citations?user=x", "-author", "Doe"}, "Google Scholar"},
+		"file url":          {[]string{"-url", "file:///etc/passwd", "-author", "Doe"}, "http or https"},
+		"too often":         {[]string{"-orcid", testORCID, "-every", "59m"}, "1h"},
+		"name and a source": {[]string{"-orcid", testORCID, "-name", "Jane Doe"}, "-name"},
+		"name, no terminal": {[]string{"-name", "Jane Doe"}, "-orcid"},
+		"every, no source":  {[]string{"-every", "2h"}, "-orcid"},
+	} {
+		code, out, errs := runCLI(t, append([]string{"publications", "sync"}, tt.args...)...)
+		if code != 1 || !strings.Contains(errs, tt.want) {
+			t.Errorf("%s: exit %d: %s%s", name, code, out, errs)
+		}
+	}
+	if len(z.requests())+len(s.requests()) != 0 {
+		t.Errorf("sent %v %v", z.requests(), s.requests())
+	}
+	if code, _, _ := runCLI(t, "publications", "nope"); code != 2 {
+		t.Errorf("unknown subcommand: exit %d", code)
+	}
+}
+
+func TestPublicationsSyncAsksWhichRecordIsYours(t *testing.T) {
+	for name, tt := range map[string]struct {
+		input   string
+		args    []string
+		written int
+		saved   string
+		asked   string // the name searched for
+	}{
+		"yes":           {input: "1\ny\n", written: 1, saved: testORCID, asked: `given-names:"Jane" AND family-name:"Doe"`},
+		"none of these": {input: "0\n", asked: `given-names:"Jane" AND family-name:"Doe"`},
+		"enter":         {input: "\n", asked: `given-names:"Jane" AND family-name:"Doe"`},
+		"no to adding":  {input: "1\n\n", asked: `given-names:"Jane" AND family-name:"Doe"`},
+		"dry run":       {input: "1\n", args: []string{"-dry-run"}, asked: `given-names:"Jane" AND family-name:"Doe"`},
+		"-name":         {input: "1\ny\n", args: []string{"-name", "Roe, Richard Q"}, written: 1, saved: testORCID, asked: `given-names:"Richard" AND family-name:"Roe"`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			path := useConfig(t)
+			writeConfig(t, path, signedIn)
+			z := serveZotero(t)
+			s := serveSources(t, "First")
+			terminal(t, tt.input)
+			code, out, errs := runCLI(t, append([]string{"publications", "sync"}, tt.args...)...)
+			if code != 0 {
+				t.Fatalf("exit %d: %s%s", code, out, errs)
+			}
+			assertTerminalSafe(t, "prompt", out+errs)
+			if !strings.Contains(errs, testORCID) || !strings.Contains(errs, "Sea University") || !strings.Contains(errs, "none of these") {
+				t.Errorf("list:\n%s", errs)
+			}
+			if got := len(z.writtenTitles()); got != tt.written {
+				t.Errorf("wrote %d items, want %d", got, tt.written)
+			}
+			if got := readConfig(t, path).ORCID; got != tt.saved {
+				t.Errorf("saved %q, want %q", got, tt.saved)
+			}
+			if reqs := s.requests(); len(reqs) == 0 || reqs[0] != "/v3.0/expanded-search/?"+tt.asked {
+				t.Errorf("searched %q", reqs)
+			}
+		})
+	}
+}
+
+func TestPublicationsSyncAsksForAName(t *testing.T) {
+	path := useConfig(t)
+	writeConfig(t, path, signedIn)
+	z := serveZotero(t)
+	z.displayName = "jane_doe99"
+	s := serveSources(t, "First")
+	terminal(t, "Jane Doe\n1\ny\n")
+	code, _, errs := runCLI(t, "publications", "sync")
+	if code != 0 || !strings.Contains(errs, "Your name") || len(z.writtenTitles()) != 1 {
+		t.Fatalf("exit %d: %s", code, errs)
+	}
+	if reqs := s.requests(); len(reqs) == 0 || !strings.Contains(reqs[0], `family-name:"Doe"`) {
+		t.Errorf("searched %q", reqs)
+	}
+}
+
+func TestLoginOffersToFindYourPapers(t *testing.T) {
+	for name, tt := range map[string]struct {
+		input   string
+		down    bool
+		written int
+		saved   string
+	}{
+		"added":         {input: savedKey + "\n1\ny\n", written: 1, saved: testORCID},
+		"skipped":       {input: savedKey + "\n\n"},
+		"ORCID is down": {input: savedKey + "\n", down: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			path := useConfig(t)
+			z := serveZotero(t)
+			s := serveSources(t, "First")
+			s.down = tt.down
+			terminal(t, tt.input)
+			code, out, errs := runCLI(t, "login")
+			if code != 0 || !strings.Contains(out, "Signed in as jane.") {
+				t.Fatalf("exit %d: %s%s", code, out, errs)
+			}
+			got := readConfig(t, path)
+			if got.APIKey != savedKey || got.ORCID != tt.saved || len(z.writtenTitles()) != tt.written {
+				t.Errorf("saved %+v, wrote %v\n%s", got, z.writtenTitles(), errs)
+			}
+		})
+	}
+	t.Run("not a terminal", func(t *testing.T) {
+		useConfig(t)
+		serveZotero(t)
+		s := serveSources(t)
+		set[io.Reader](t, &stdin, strings.NewReader(savedKey+"\n1\ny\n"))
+		if code, _, errs := runCLI(t, "login"); code != 0 || len(s.requests()) != 0 {
+			t.Fatalf("exit %d: %v %s", code, s.requests(), errs)
+		}
+	})
+}
+
+func TestPublicationsSyncEvery(t *testing.T) {
+	useConfig(t)
+	t.Setenv("ZOTERO_USER_ID", "42")
+	t.Setenv("ZOTERO_API_KEY", savedKey)
+	z := serveZotero(t)
+	s := serveSources(t, "First")
+	s.down = true
+	terminal(t, "1\ny\n") // -every must not read it
+
+	ctx, cancel := context.WithCancel(t.Context())
+	var waits []time.Duration
+	set(t, &wait, func(ctx context.Context, d time.Duration) error {
+		waits = append(waits, d)
+		switch len(waits) {
+		case 1:
+			s.mu.Lock()
+			s.down = false
+			s.mu.Unlock()
+		case 3:
+			cancel()
+		}
+		return ctx.Err()
+	})
+	var out, errb bytes.Buffer
+	code := run(ctx, []string{"publications", "sync", "-orcid", testORCID, "-every", "2h"}, &out, &errb)
+	if code != 0 || !slices.Equal(waits, []time.Duration{2 * time.Hour, 2 * time.Hour, 2 * time.Hour}) {
+		t.Fatalf("exit %d, waits %v: %s%s", code, waits, out.String(), errb.String())
+	}
+	if !strings.Contains(errb.String(), "500") || !strings.Contains(errb.String(), "again in 2h") || len(z.writtenTitles()) != 1 {
+		t.Errorf("wrote %v\n%s%s", z.writtenTitles(), out.String(), errb.String())
+	}
+
+	// A refused key does not get better by waiting.
+	z.writeStatus = http.StatusForbidden
+	s.papers = []string{"Second"}
+	waits = nil
+	if code, _, errs := runCLI(t, "publications", "sync", "-orcid", testORCID, "-every", "2h"); code != 1 || len(waits) != 0 {
+		t.Fatalf("exit %d, waits %v: %s", code, waits, errs)
+	}
+}
+
+// Another gotero may sign out, or sync, while this one waits for the network.
+func TestSyncKeepsWhatChangedWhileItRan(t *testing.T) {
+	path := useConfig(t)
+	writeConfig(t, path, signedIn)
+	serveZotero(t)
+	s := serveSources(t, "First")
+	s.during = func() {
+		if err := os.WriteFile(path, []byte(`{"known":["users/9 {}"]}`), 0o600); err != nil {
+			t.Error(err)
+		}
+	}
+	if code, _, errs := runCLI(t, "publications", "sync", "-orcid", testORCID); code != 0 {
+		t.Fatalf("exit %d: %s", code, errs)
+	}
+	if got := readConfig(t, path); got.APIKey != "" || len(got.Known) != 2 {
+		t.Errorf("saved %+v, want no key and both accounts' papers", got)
+	}
+}
