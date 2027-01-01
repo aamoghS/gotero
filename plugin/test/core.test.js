@@ -601,6 +601,24 @@ describe('editors and translators', () => {
   })
 })
 
+describe('family names written differently', () => {
+  const title = 'A chapter on the memory bus'
+  const action = (mine, theirs) => core.decide(paper({ dois: [], title, year: '2020', creators: authors(mine) }),
+    core.buildIndex([row(1, 'title', title), row(1, 'date', '2020')], [by(1, theirs)]), {}).action
+
+  test('are left to the user, never added twice or published', () => {
+    for (const [a, b] of [['Müller', 'Mueller'], ['Sørensen', 'Soerensen'], ['van der Berg', 'Berg']]) {
+      expect(action(a, b)).toBe('review')
+      expect(action(b, a)).toBe('review')
+    }
+  })
+
+  test('are not confused with other names', () => {
+    for (const [a, b] of [['Müller', 'Miller'], ['Berg', 'Goldberg'], ['Lee', 'Stranger']]) expect(action(a, b)).toBe('add')
+    expect(action('Müller', 'Muller')).toBe('mark')
+  })
+})
+
 describe('hostile sizes', () => {
   test('many DOIs with long bracket runs are trimmed quickly', () => {
     const html = `doi:10.1234/${')'.repeat(290)} `.repeat(6500)

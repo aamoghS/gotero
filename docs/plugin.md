@@ -38,7 +38,7 @@ Sync automatically runs daily, weekly, or monthly while Zotero is open. It adds 
 
 For a paper with a DOI, the plugin uses Zotero's identifier lookup. A paper on ORCID without a DOI is added with its title, type, year, and URL. No files are attached. After three failed lookups of a DOI, automatic runs skip it. Sync now still tries.
 
-If your library already has the paper, the plugin adds that item to My Publications instead of making a copy. It finds the item by DOI or arXiv id. A matching title counts only when the two also share an author's family name. When the title is there but the authors cannot be compared, nothing is added and the paper is reported as `Same title in library, not added`. If the paper is yours, drag it to My Publications.
+If your library already has the paper, the plugin adds that item to My Publications instead of making a copy. It finds the item by DOI or arXiv id. A matching title counts only when the two also share an author's family name. When the title is there but the authors cannot be compared, or their names are only similar (Müller and Mueller), nothing is added and the paper is reported as `Same title in library, not added`. If the paper is yours, drag it to My Publications.
 
 The plugin never touches the trash, and does not add a paper again after you remove it from My Publications or delete it. It keeps this record in `gotero.json` in your Zotero data directory, so each computer has its own.
 

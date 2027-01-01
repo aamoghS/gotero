@@ -196,11 +196,19 @@ var GoteroCore = (() => {
 
 	const named = (creators) => authorsOf(creators).filter((creator) => foldName(familyOf(creator)));
 
-	// true or false when both sides name authors, null when one side does not.
+	// Umlauts are also written ae, oe and ue, and "van der Berg" as Berg.
+	function similarFamily(a, b) {
+		const [x, y] = [a, b].map((creator) => foldName(familyOf(creator)).replace(/([aou])e/g, '$1'));
+		return x === y || x.endsWith(` ${y}`) || y.endsWith(` ${x}`);
+	}
+
+	// true or false when both sides name authors, null when one side does not or
+	// the names only look alike.
 	function sameAuthors(a, b) {
 		const [x, y] = [named(a), named(b)];
 		if (!x.length || !y.length) return null;
-		return x.some((c) => familyMatches(y, familyOf(c))) || y.some((c) => familyMatches(x, familyOf(c)));
+		if (x.some((c) => familyMatches(y, familyOf(c))) || y.some((c) => familyMatches(x, familyOf(c)))) return true;
+		return x.some((c) => y.some((d) => similarFamily(c, d))) ? null : false;
 	}
 
 	// Short titles such as "Editorial" are too common to identify a paper.
