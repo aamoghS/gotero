@@ -228,7 +228,9 @@ type Publication = zotero.Publication
 type PublicationReport = zotero.PublicationReport
 
 const (
-	UserLibrary  LibraryType = zotero.UserLibrary
+	// UserLibrary is a personal library, addressed by the numeric user ID.
+	UserLibrary LibraryType = zotero.UserLibrary
+	// GroupLibrary is a group library, addressed by the numeric group ID.
 	GroupLibrary LibraryType = zotero.GroupLibrary
 )
 
