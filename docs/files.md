@@ -103,5 +103,3 @@ An export also replaces a file that you edited on disk. To keep annotations or o
 ### Failures
 
 `ExportReport` has the counts `Downloaded`, `Skipped`, and `Failed`, the list of downloaded paths in `Files`, and one entry in `Errors` for each failed file. A failed file does not stop the export. If the client cannot list a collection or the children of an item, it exports the rest and then returns an error.
-
-[Documentation index](index.md)

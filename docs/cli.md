@@ -164,5 +164,3 @@ The `collections`, `tags`, `upload`, and `authorize` commands and the error mess
 | 0 | Success, or help was requested |
 | 1 | The command failed |
 | 2 | Wrong usage, such as an unknown command or flag |
-
-[Documentation index](index.md)

@@ -131,5 +131,3 @@ Without `WithHTTPClient`, a request fails when no response headers arrive within
 - [Read a library](reading.md)
 - [Write to a library](writing.md)
 - [Handle errors](errors.md)
-
-[Documentation index](index.md)

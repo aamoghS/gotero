@@ -215,5 +215,3 @@ for _, f := range fields {
 	fmt.Println(f.Field, f.Localized)
 }
 ```
-
-[Documentation index](index.md)

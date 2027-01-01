@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <title>gotero</title>
+  <path fill="#0b6e7f" d="M17 3h23l15 15v34a9 9 0 0 1-9 9H17a9 9 0 0 1-9-9V12a9 9 0 0 1 9-9z"/>
+  <path fill="#7fd6e3" d="M40 3l15 15H45a5 5 0 0 1-5-5z"/>
+  <g fill="none" stroke="#fff" stroke-width="6" stroke-linecap="round">
+    <circle cx="30" cy="32" r="8.5"/>
+    <path d="M38.5 24v19.500a8.500 8.500 0 0 1-8.500 8.500h-5"/>
+  </g>
+</svg>

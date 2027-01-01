@@ -1,6 +1,3 @@
----
----
-
 # Contributing
 
 Report bugs and ask for features on the [issue tracker](https://github.com/aamoghS/gotero/issues).
@@ -28,6 +25,7 @@ The root folder is the package `gotero`, which is the public API.
 | `internal/jsonobj` | JSON that keeps unknown fields |
 | `cmd/gotero` | The command line tool |
 | `docs` | This documentation |
+| `docs/.vitepress` | The configuration and theme of the documentation site |
 
 Exported code stays in the root folder because the folder is the import path, `github.com/aamoghS/gotero/v3`. Exported code that moves to a subfolder gets a different import path, and programs that use it stop compiling. Code under `internal` cannot be imported from outside the module.
 
@@ -48,7 +46,15 @@ go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
 
 ## Edit the documentation
 
-GitHub Pages builds the pages in `docs`. Link between pages with relative `.md` links. Keep the empty front matter at the top of this file: Jekyll skips a file named `contributing.md` without it. Do not put two opening braces, or an opening brace and a percent sign, next to each other. Jekyll reads them as template tags, even inside code blocks.
+The pages in `docs` are built with [VitePress](https://vitepress.dev). You need Bun 1.5.0.
+
+```sh
+cd docs
+bun install
+bun run dev
+```
+
+`bun run build` fails on a link to a missing page. A push to `master` publishes the site.
 
 ## Releasing
 
@@ -58,5 +64,3 @@ Push a tag named `v3.x.y` on `master`. The release workflow does these steps.
 2. Builds the command line binaries for Linux, macOS, and Windows on amd64 and arm64, with checksums and build provenance.
 3. Creates the GitHub release with generated notes.
 4. Asks proxy.golang.org to index the version.
-
-[Documentation index](index.md)

@@ -76,5 +76,3 @@ Multi-object writes report rejected objects in the `WriteResult`, not as an `API
 - Uploads refuse a storage URL from Zotero that is not `https`, unless the client itself uses plain `http`.
 
 `LocalKey.Key` and `KeyInfo.Key` are plain strings. Do not log those values.
-
-[Documentation index](index.md)

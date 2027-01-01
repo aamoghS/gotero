@@ -1,0 +1,191 @@
+:root {
+  --vp-font-family-base: system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+  --vp-font-family-mono: ui-monospace, 'SF Mono', 'Cascadia Mono', Menlo, Consolas, 'Liberation Mono', monospace;
+
+  /* Accent: links and the current location only. */
+  --vp-c-brand-1: #00677f;
+  --vp-c-brand-2: #004f62;
+  --vp-c-brand-3: #00677f;
+  --vp-c-brand-soft: rgba(0, 103, 127, 0.1);
+
+  --vp-c-text-3: #6b6b70;
+  --vp-code-color: var(--vp-c-text-1);
+  --vp-code-block-color: var(--vp-c-text-1);
+  --vp-sidebar-bg-color: var(--vp-c-bg);
+}
+
+.dark {
+  --vp-c-brand-1: #5fc9dc;
+  --vp-c-brand-2: #8adbe9;
+  --vp-c-brand-3: #0b7d95;
+  --vp-c-brand-soft: rgba(95, 201, 220, 0.14);
+
+  --vp-c-text-3: #8b8b93;
+}
+
+a:focus-visible,
+button:focus-visible,
+[tabindex]:focus-visible {
+  outline: 2px solid var(--vp-c-brand-1);
+  outline-offset: 2px;
+}
+
+.VPNavBarTitle .title {
+  font-family: var(--vp-font-family-mono);
+}
+
+.VPSidebar .VPSidebarItem.is-active > .item .link > .text {
+  font-weight: 700;
+}
+
+@media (min-width: 960px) {
+  .VPSidebar {
+    border-right: 1px solid var(--vp-c-divider);
+  }
+
+  /* The sidebar border already separates it. Drop the inset rule under the title. */
+  .VPNav .VPNavBar .VPNavBarTitle.has-sidebar .title {
+    border-bottom-color: transparent;
+  }
+}
+
+/* Tables: rules between rows, no boxes or stripes. */
+.vp-doc tr,
+.vp-doc tr:nth-child(2n) {
+  background: none;
+  border-top: 0;
+  border-bottom: 1px solid var(--vp-c-divider);
+}
+
+.vp-doc th,
+.vp-doc td {
+  border: 0;
+  background: none;
+  padding: 8px 20px 8px 0;
+  vertical-align: top;
+}
+
+/* Fit three columns on a phone without sideways scrolling. */
+@media (max-width: 639px) {
+  .vp-doc th,
+  .vp-doc td {
+    padding-right: 10px;
+    font-size: 13px;
+  }
+
+  .vp-doc th:last-child,
+  .vp-doc td:last-child {
+    padding-right: 0;
+  }
+
+  .vp-doc td code {
+    padding: 2px 4px;
+    font-size: 11.5px;
+  }
+}
+
+@media (min-width: 640px) {
+  .vp-doc table {
+    display: table;
+    width: 100%;
+  }
+
+  .vp-doc td:first-child code {
+    white-space: nowrap;
+  }
+}
+
+/* Home. One column on small screens; on wide ones the example sits beside the rest. */
+.home {
+  max-width: 1120px;
+  margin: 0 auto;
+  padding: 32px 24px 64px;
+}
+
+.home > div {
+  min-width: 0;
+}
+
+.vp-doc.home h1 {
+  font-family: var(--vp-font-family-mono);
+}
+
+.vp-doc.home .header-anchor {
+  display: none;
+}
+
+.home div[class*='language-'] > button.copy {
+  opacity: 1;
+}
+
+.home div[class*='language-'] > span.lang {
+  display: none;
+}
+
+.vp-doc.home div[class*='language-'] code {
+  font-size: 13px;
+}
+
+.vp-doc.home .meta {
+  font-size: 14px;
+  color: var(--vp-c-text-2);
+}
+
+.vp-doc.home .pages ul {
+  list-style: none;
+  margin: 24px 0 0;
+  padding: 0;
+  border-top: 1px solid var(--vp-c-divider);
+}
+
+.vp-doc.home .pages li {
+  display: grid;
+  grid-template-columns: 8rem minmax(0, 1fr);
+  align-items: baseline;
+  gap: 16px;
+  margin: 0;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--vp-c-divider);
+  font-size: 14px;
+  color: var(--vp-c-text-2);
+}
+
+.vp-doc.home .pages a {
+  font-size: 16px;
+  text-decoration: none;
+}
+
+.vp-doc.home .pages a:hover {
+  text-decoration: underline;
+}
+
+@media (min-width: 960px) {
+  .home {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    grid-template-rows: auto 1fr;
+    grid-template-areas:
+      'intro example'
+      'pages example';
+    column-gap: 56px;
+    align-items: start;
+    padding: 56px 32px;
+  }
+
+  .home .intro {
+    grid-area: intro;
+  }
+
+  .home .example {
+    grid-area: example;
+  }
+
+  .home .pages {
+    grid-area: pages;
+  }
+
+  .vp-doc.home h1,
+  .vp-doc.home .example div[class*='language-'] {
+    margin-top: 0;
+  }
+}
