@@ -13,7 +13,8 @@
 	<linkset>
 		<html:link rel="localization" href="gotero.ftl"/>
 	</linkset>
-	<dialog id="gotero-confirm" buttons="accept,cancel">
+	<!-- Cancel is the default: a stray Enter must not publish anything. -->
+	<dialog id="gotero-confirm" buttons="accept,cancel" defaultButton="cancel">
 		<label id="gotero-title"/>
 		<description data-l10n-id="gotero-public"/>
 		<description id="gotero-sources" class="gotero-detail"/>
