@@ -29,6 +29,12 @@
 // ExportCollection mirrors a collection tree to disk as PDFs, and
 // UploadAttachments uploads local files as stored attachments. Both run their
 // per-file work concurrently.
+//
+// # Links
+//
+//   - Documentation, https://aamoghs.github.io/gotero/
+//   - Command line tool, https://aamoghs.github.io/gotero/cli.html
+//   - Zotero plugin, https://aamoghs.github.io/gotero/plugin.html
 package gotero
 
 import (

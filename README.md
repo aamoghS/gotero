@@ -2,6 +2,8 @@
 
 # gotero
 
+[![Go Reference](https://pkg.go.dev/badge/github.com/aamoghS/gotero/v3.svg)](https://pkg.go.dev/github.com/aamoghS/gotero/v3)
+
 A Go client for the [Zotero Web API v3](https://www.zotero.org/support/dev/web_api/v3/start), plus a command line tool that lists, uploads and exports.
 
 - Reads items, collections, tags, searches, groups, full text and the item schema.
