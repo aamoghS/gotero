@@ -3,6 +3,8 @@ package gotero
 import (
 	"encoding/json"
 	"net/http"
+	"strconv"
+	"strings"
 	"testing"
 )
 
@@ -30,6 +32,44 @@ func TestDeleteTagsJoinsWithPipes(t *testing.T) {
 	r := rec.all()[0]
 	if r.Method != "DELETE" || r.Path != "/groups/1/tags" || r.Query.Get("tag") != "a || b c" {
 		t.Fatalf("request %s %s %v", r.Method, r.Path, r.Query)
+	}
+}
+
+// The server splits the tag parameter on " || ", so a name that would split
+// there deletes other tags than the one asked for.
+func TestDeleteTagsRefusesNamesTheServerWouldSplit(t *testing.T) {
+	rec := &recorder{}
+	env := newEnv(t, rec.wrap(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	for _, name := range []string{"a || b", "a ||", " || b"} {
+		// The bad name sits past the first batch of 50, and no version is given,
+		// so nothing at all may be sent, not even the version lookup.
+		var tags []string
+		for i := range 60 {
+			tags = append(tags, "t"+strconv.Itoa(i))
+		}
+		tags = append(tags, name, "last")
+		_, err := env.DeleteTags(t.Context(), tags)
+		if err == nil || !strings.HasPrefix(err.Error(), "zotero: ") || !strings.Contains(err.Error(), strconv.Quote(name)) {
+			t.Errorf("DeleteTags with %q: err = %v, want a zotero error naming the tag", name, err)
+		}
+	}
+	if n := rec.count(); n != 0 {
+		t.Fatalf("sent %d requests, want none", n)
+	}
+}
+
+func TestDeleteTagsAllowsPipesThatDoNotSplit(t *testing.T) {
+	rec := &recorder{}
+	env := newEnv(t, rec.wrap(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	if _, err := env.DeleteTags(t.Context(), []string{"a||b", "|| c", "d |", "e|| f"}, IfVersion(3)); err != nil {
+		t.Fatal(err)
+	}
+	if got := rec.all()[0].Query.Get("tag"); got != "a||b || || c || d | || e|| f" {
+		t.Fatalf("tag = %q", got)
 	}
 }
 

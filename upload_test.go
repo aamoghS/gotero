@@ -305,6 +305,109 @@ func TestUploadRefusesNonHTTPSStorageURLs(t *testing.T) {
 	}
 }
 
+// newRedirectEnv returns an https client whose uploads go to an https storage
+// server served by storage.
+func newRedirectEnv(t *testing.T, storage http.HandlerFunc, checkRedirect func(*http.Request, []*http.Request) error) (*uploadServer, *Client) {
+	t.Helper()
+	u := newUploadServer(t)
+	u.storage = httptest.NewTLSServer(storage)
+	t.Cleanup(u.storage.Close)
+	api := httptest.NewTLSServer(u.mux)
+	t.Cleanup(api.Close)
+	hc := api.Client()
+	hc.CheckRedirect = checkRedirect
+	c, err := New(Library{Type: GroupLibrary, ID: "1"}, testKey, WithBaseURL(api.URL), WithHTTPClient(hc))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return u, c
+}
+
+func TestUploadRefusesARedirectToPlainHTTP(t *testing.T) {
+	for _, status := range []int{http.StatusFound, http.StatusTemporaryRedirect, http.StatusPermanentRedirect} {
+		t.Run(strconv.Itoa(status), func(t *testing.T) {
+			plain := &recorder{}
+			target := httptest.NewServer(plain.wrap(func(w http.ResponseWriter, r *http.Request) {
+				w.WriteHeader(http.StatusCreated)
+			}))
+			t.Cleanup(target.Close)
+			// The first hop stays on https, so only a check of every hop catches
+			// the second.
+			u, c := newRedirectEnv(t, func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/hop" {
+					http.Redirect(w, r, target.URL+"/stolen", status)
+					return
+				}
+				http.Redirect(w, r, "/hop", http.StatusTemporaryRedirect)
+			}, nil)
+
+			res, err := c.UploadAttachments(t.Context(), []string{writeTemp(t, t.TempDir(), "a.pdf", "x")}, "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(res.Success) != 0 || len(res.Failure) != 1 || !strings.Contains(res.Failure[0].Err.Error(), "must use https") {
+				t.Fatalf("result %+v, want one failure about https", res)
+			}
+			if n := plain.count(); n != 0 {
+				t.Fatalf("the plain http target got %d requests", n)
+			}
+			if got := u.eventsFor("UPL00000"); slices.Contains(got, "register:UPL00000") {
+				t.Fatalf("a refused upload was registered: %v", got)
+			}
+		})
+	}
+}
+
+func TestUploadFollowsAnHTTPSRedirectWithTheWholeBody(t *testing.T) {
+	var body string
+	u, c := newRedirectEnv(t, func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		if r.URL.Path != "/final" {
+			http.Redirect(w, r, "/final", http.StatusTemporaryRedirect)
+			return
+		}
+		body = string(b)
+		w.WriteHeader(http.StatusCreated)
+	}, nil)
+
+	res, err := c.UploadAttachments(t.Context(), []string{writeTemp(t, t.TempDir(), "a.pdf", "pdf bytes")}, "")
+	if err != nil || len(res.Success) != 1 {
+		t.Fatalf("result %+v, err %v", res, err)
+	}
+	if body != uploadPrefix+"pdf bytes"+uploadSuffix {
+		t.Fatalf("redirect target received %q", body)
+	}
+	if u.registered["UPL00000"] != "UK-UPL00000" {
+		t.Fatalf("registered uploads %v", u.registered)
+	}
+}
+
+func TestUploadRedirectsKeepTheCallersPolicyAndTheDefaultLimit(t *testing.T) {
+	errStop := errors.New("caller says no")
+	for name, tc := range map[string]struct {
+		check func(*http.Request, []*http.Request) error
+		hits  int
+		want  string
+	}{
+		"caller's CheckRedirect": {func(*http.Request, []*http.Request) error { return errStop }, 1, errStop.Error()},
+		"default limit":          {nil, 10, "stopped after 10 redirects"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			rec := &recorder{}
+			_, c := newRedirectEnv(t, rec.wrap(func(w http.ResponseWriter, r *http.Request) {
+				http.Redirect(w, r, "/again", http.StatusTemporaryRedirect)
+			}), tc.check)
+			res, err := c.UploadAttachments(t.Context(), []string{writeTemp(t, t.TempDir(), "a.pdf", "x")}, "")
+			if err != nil || len(res.Failure) != 1 || !strings.Contains(res.Failure[0].Err.Error(), tc.want) {
+				t.Fatalf("result %+v, err %v, want a failure about %q", res, err, tc.want)
+			}
+			if n := rec.count(); n != tc.hits {
+				t.Fatalf("storage got %d requests, want %d", n, tc.hits)
+			}
+		})
+	}
+}
+
 func TestUploadSplitsTheCharsetOutOfTheContentType(t *testing.T) {
 	u := newUploadServer(t)
 	env := newEnvFor(t, Library{Type: GroupLibrary, ID: "1"}, u.mux)

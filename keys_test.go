@@ -30,7 +30,17 @@ func TestCallerKeysThatAreDotSegmentsOrEmptyAreRefusedWithoutARequest(t *testing
 		}
 		return nil
 	}
+	drainTags := func(l List[TagEntry]) error {
+		for _, err := range l.All(ctx) {
+			if err != nil {
+				return err
+			}
+		}
+		return nil
+	}
 	calls := map[string]func(key string) error{
+		"ItemTags":           func(k string) error { return drainTags(env.ItemTags(k, nil)) },
+		"CollectionTags":     func(k string) error { return drainTags(env.CollectionTags(k, nil)) },
 		"Item":               func(k string) error { _, err := env.Item(ctx, k, nil); return err },
 		"Children":           func(k string) error { return drain(env.Children(k, nil)) },
 		"CollectionItems":    func(k string) error { return drain(env.CollectionItems(k, nil)) },
@@ -66,7 +76,7 @@ func TestCallerKeysThatAreDotSegmentsOrEmptyAreRefusedWithoutARequest(t *testing
 		}
 	}
 	// Methods that read an empty key as "none" keep doing so; the rest refuse it.
-	for _, name := range []string{"Item", "Children", "CollectionItems", "Collection", "FullText", "File", "SetFullText", "UpdateItem", "UpdateCollection"} {
+	for _, name := range []string{"Item", "Children", "CollectionItems", "Collection", "FullText", "File", "SetFullText", "UpdateItem", "UpdateCollection", "ItemTags", "CollectionTags"} {
 		before := rec.count()
 		if err := calls[name](""); err == nil {
 			t.Errorf("%s(\"\") succeeded, want an error", name)

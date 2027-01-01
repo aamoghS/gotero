@@ -252,8 +252,10 @@ func (c *Client) uploadFile(ctx context.Context, key string, f localFile) (uncha
 
 	send := request{
 		method: http.MethodPost, rawURL: target,
-		header: http.Header{"Content-Type": {auth.ContentType}},
-		length: int64(len(auth.Prefix)) + f.size + int64(len(auth.Suffix)),
+		// A 307 or 308 sends the file again, so every target gets the same check.
+		checkRedirect: c.checkStorageURL,
+		header:        http.Header{"Content-Type": {auth.ContentType}},
+		length:        int64(len(auth.Prefix)) + f.size + int64(len(auth.Suffix)),
 		body: func() (io.ReadCloser, error) {
 			file, err := os.Open(f.path)
 			if err != nil {

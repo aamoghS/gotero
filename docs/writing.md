@@ -138,6 +138,8 @@ Both methods send the version of the object, or the version that you give with `
 
 Each method deletes 50 entries per request and returns the library version afterwards. Zotero requires a library version for a delete. Without `IfVersion`, the client fetches the current version first.
 
+`DeleteTags` refuses the whole call if a tag name contains ` || ` or ends in ` ||`, because the server would split that name into other tags.
+
 ```go
 version, err := c.DeleteItems(ctx, []string{"ABCD2345", "EFGH6789"})
 if err != nil {
