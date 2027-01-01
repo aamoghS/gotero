@@ -19,7 +19,7 @@ var GoteroPlugin = ({ id, rootURI, core, sync, session }) => {
 	const pref = (name) => Zotero.Prefs.get(`extensions.gotero.${name}`, true);
 
 	const statePath = () => PathUtils.join(Zotero.DataDirectory.dir, 'gotero.json');
-	const fresh = () => ({ version: 1, confirmed: '', handled: {}, rejected: {}, reported: {}, lastRun: 0, lastResult: null });
+	const fresh = () => ({ version: 1, confirmed: '', handled: {}, rejected: {}, reported: {}, failures: {}, lastRun: 0, lastResult: null });
 	// What gotero has done in this library. Kept next to the database, written atomically.
 	const store = {
 		data: fresh(),
@@ -66,7 +66,7 @@ var GoteroPlugin = ({ id, rootURI, core, sync, session }) => {
 		const popup = new Zotero.ProgressWindow({ closeOnClick: true });
 		popup.changeHeadline('gotero');
 		// ProgressWindow turns <a> markup into links, and titles are remote text.
-		for (const line of lines) popup.addDescription(line.replaceAll('<', '\u2039'));
+		for (const line of lines) popup.addDescription(core.plain(line).replaceAll('<', '\u2039'));
 		popup.show();
 		popup.startCloseTimer(8000);
 		popups.add(popup);
@@ -83,21 +83,27 @@ var GoteroPlugin = ({ id, rootURI, core, sync, session }) => {
 
 	// Resolves true when the user chooses to add what is listed.
 	function confirm(planned, config, parent) {
-		const row = (paper, creators, note) => ({
-			title: core.plain(paper.title || paper.dois[0]),
-			detail: [core.firstAuthor(creators), paper.year, paper.dois[0]].filter(Boolean).join(', '),
+		// Rows show what would become public: the item to create or the library item,
+		// which can differ from what the source called it.
+		const row = (title, year, creators, doi, note) => ({
+			title: core.plain(title || doi || ''),
+			// A paper without a title is already shown by its DOI.
+			detail: [core.firstAuthor(creators), year, title && doi].filter(Boolean).join(', '),
 			note,
 		});
+		const owned = ({ paper, entry }, note) => row(entry.title || paper.title, entry.year, entry.creators, entry.dois[0] ?? paper.dois[0], note);
 		return new Promise((resolve) => {
 			const io = {
 				rows: [
-					...planned.add.map(({ paper, item }) => row(paper, item.creators, '')),
-					...planned.mark.map(({ paper, entry }) => row(paper, entry.creators, 'gotero-in-library')),
-					...planned.review.map(({ paper, entry }) => row(paper, entry.creators, 'gotero-review')),
+					...planned.add.map(({ paper, item }) =>
+						row(item.title || paper.title, Zotero.Date.strToDate(item.date ?? '').year, item.creators, paper.dois[0], '')),
+					...planned.mark.map((found) => owned(found, 'gotero-in-library')),
+					...planned.review.map((found) => owned(found, 'gotero-review')),
+					...planned.failed.map((paper) => row(paper.title, paper.year, [], paper.dois[0], 'gotero-lookup-failed')),
 				],
 				count: planned.add.length + planned.mark.length,
 				sources: [config.orcid && `ORCID ${config.orcid}`, config.page].filter(Boolean).join(', '),
-				failed: planned.failed,
+				failed: planned.failed.length,
 				errors: planned.errors,
 				done: resolve,
 			};
@@ -126,24 +132,28 @@ var GoteroPlugin = ({ id, rootURI, core, sync, session }) => {
 			await store.save();
 		}
 
-		const planned = await sync.plan(config, store.data);
-		const failedSources = planned.errors.map((name) => `${name} failed`);
+		const planned = await sync.plan(config, store.data, { manual });
 		if (planned.errors.length === sources) {
-			await finish(failedSources.join(', '));
-			return manual && notify(failedSources.join(', '));
+			await finish(planned.errors.join(', '));
+			return manual && notify(planned.errors.join(', '));
 		}
 		if (!confirmed && !await confirm(planned, config, parent)) return;
+		// Lookups take minutes and the dialog can stay open: the settings or account may have changed.
+		if (signature(readConfig().config) !== wanted || (!manual && !pref('auto'))) {
+			return manual && notify('Settings changed, nothing added');
+		}
 
 		const counts = await sync.apply(planned, config, store);
 		// A source that failed was never shown, so it has not been accepted.
 		if (!planned.errors.length) store.data.confirmed = wanted;
 		store.data.lastRun = Date.now();
-		const text = [core.summarize(counts), ...failedSources, ...said].join(', ');
+		const text = [core.summarize(counts), ...planned.errors, ...said].join(', ');
 		await finish(text);
 		const total = counts.added + counts.marked;
 		const unproven = manual ? planned.review.map(({ paper }) => paper.title) : counts.fresh;
 		const lines = [
 			...(total ? [`Added ${total} ${total === 1 ? 'paper' : 'papers'} to My Publications`] : []),
+			...counts.titles.slice(0, 3),
 			...unproven.slice(0, 3).map((title) => `Not added, same title in library: ${title}`),
 		];
 		if (lines.length) notify(...lines);
@@ -217,6 +227,7 @@ var GoteroPlugin = ({ id, rootURI, core, sync, session }) => {
 			.getService(Components.interfaces.amIAddonManagerStartup);
 		chrome = startup.registerChrome(Services.io.newURI(`${rootURI}manifest.json`), [['content', 'gotero', 'content/']]);
 		await store.load();
+		if (session.stopped) return;
 		Zotero.Gotero = api;
 		// The pane reads status() from these prefs, so follow the prefs rather than its inputs.
 		observers = ['orcid', 'pageURL', 'familyName']
@@ -230,6 +241,7 @@ var GoteroPlugin = ({ id, rootURI, core, sync, session }) => {
 			scripts: [`${rootURI}preferences.js`],
 			stylesheets: [`${rootURI}preferences.css`],
 		});
+		if (session.stopped) return;
 		Zotero.MenuManager.registerMenu({
 			menuID: 'gotero-sync',
 			pluginID: id,
@@ -241,7 +253,7 @@ var GoteroPlugin = ({ id, rootURI, core, sync, session }) => {
 			}],
 		});
 		Zotero.getMainWindows().forEach(addToWindow);
-		if (!session.stopped) schedule();
+		schedule();
 	}
 
 	// Zotero removes the menu item and the pane itself when a plugin shuts down.

@@ -33,4 +33,5 @@ gotero-confirm-title =
 gotero-public = My Publications is public on your zotero.org profile.
 gotero-in-library = In library
 gotero-review = Same title in library, not added
+gotero-lookup-failed = Lookup failed
 gotero-failed = { $count } failed

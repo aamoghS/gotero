@@ -55,15 +55,18 @@ var GoteroCore = (() => {
 	}
 
 	// Remove trailing punctuation, and closing brackets that have no opening one.
+	// Counts once: a page can hold thousands of candidates.
 	function trimDoi(doi) {
-		const count = (char) => doi.split(char).length - 1;
-		for (;;) {
-			const last = doi.slice(-1);
+		const counts = {};
+		for (const char of doi) counts[char] = (counts[char] ?? 0) + 1;
+		let end = doi.length;
+		for (; end; end--) {
+			const last = doi[end - 1];
 			const close = ')]}>'.indexOf(last);
-			if (last && '.,;:!?\'"'.includes(last)) doi = doi.slice(0, -1);
-			else if (last && close >= 0 && count('([{<'[close]) < count(last)) doi = doi.slice(0, -1);
-			else return doi;
+			if (close >= 0 && (counts['([{<'[close]] ?? 0) < counts[last]) counts[last]--;
+			else if (!'.,;:!?\'"'.includes(last)) break;
 		}
+		return doi.slice(0, end);
 	}
 
 	function normalizeDoi(value) {
@@ -166,11 +169,19 @@ var GoteroCore = (() => {
 			.replace(/\s+/g, ' ').trim();
 	}
 
+	// Editors and translators count only when nobody else is listed. Authors go by many
+	// types (a chapter's are bookAuthor), so the others are ruled out by name.
+	const SECONDARY = ['editor', 'seriesEditor', 'translator', 'contributor'];
+	function authorsOf(creators) {
+		const all = list(creators).filter(Boolean);
+		const primary = all.filter((creator) => !SECONDARY.includes(creator.creatorType));
+		return primary.length ? primary : all;
+	}
+
 	function familyMatches(creators, family) {
 		const wanted = foldName(family);
 		if (!wanted) return false;
-		return list(creators).some((creator) => {
-			if (!creator) return false;
+		return authorsOf(creators).some((creator) => {
 			const last = foldName(creator.lastName ?? creator.name);
 			if (last === wanted) return true;
 			// A single-field name holds the given names too.
@@ -181,11 +192,12 @@ var GoteroCore = (() => {
 
 	const familyOf = (creator) => creator?.lastName ?? creator?.name ?? '';
 
-	const firstAuthor = (creators) => plain(str(familyOf(list(creators)[0])));
+	const firstAuthor = (creators) => plain(str(familyOf(authorsOf(creators)[0])));
+
+	const named = (creators) => authorsOf(creators).filter((creator) => foldName(familyOf(creator)));
 
 	// true or false when both sides name authors, null when one side does not.
 	function sameAuthors(a, b) {
-		const named = (creators) => list(creators).filter((creator) => foldName(familyOf(creator)));
 		const [x, y] = [named(a), named(b)];
 		if (!x.length || !y.length) return null;
 		return x.some((c) => familyMatches(y, familyOf(c))) || y.some((c) => familyMatches(x, familyOf(c)));
@@ -304,16 +316,16 @@ var GoteroCore = (() => {
 		const ordered = [...planned].sort((a, b) => preprintOnly(a.paper.dois) - preprintOnly(b.paper.dois));
 		for (const entry of ordered) {
 			const key = titleKey(entry.paper.title);
-			const same = key && kept.find((k) => titleKey(k.paper.title) === key && sameByTitle(k.paper, entry.paper)
+			const same = key && kept.find((k) => k.key === key && sameByTitle(k.paper, entry.paper)
 				&& sameAuthors(k.paper.creators, entry.paper.creators) !== false);
 			if (same) absorb(same.paper, entry.paper);
-			else kept.push({ ...entry, paper: { ...entry.paper } });
+			else kept.push({ ...entry, key, paper: { ...entry.paper } });
 		}
 		return kept;
 	}
 
 	// rows: {itemID, key, field, value, trashed, published} for top-level regular items.
-	// creators: {itemID, lastName, fieldMode}, in author order.
+	// creators: {itemID, lastName, fieldMode, creatorType}, in author order.
 	function buildIndex(rows, creators = []) {
 		const entries = new Map();
 		for (const row of rows) {
@@ -337,8 +349,8 @@ var GoteroCore = (() => {
 			}
 		}
 
-		for (const { itemID, lastName, fieldMode } of creators) {
-			entries.get(itemID)?.creators.push({ lastName, fieldMode });
+		for (const { itemID, lastName, fieldMode, creatorType } of creators) {
+			entries.get(itemID)?.creators.push({ lastName, fieldMode, creatorType });
 		}
 
 		const index = { byDoi: new Map(), byTitle: new Map() };
@@ -513,7 +525,7 @@ var GoteroCore = (() => {
 		MAX_PAGE_DOIS, parseOrcidId, parsePageUrl, normalizeDoi, isPreprintDoi, extractPageDois, foldName,
 		familyMatches, titleKey, splitName, parseWorks, pagePaper, mergePapers, mergePreprints, buildIndex,
 		keysFor, decide, readConfig, signature, searchQuery, parseSearch, itemFromOrcid, cleanTranslated,
-		summarize, isDue, pool, plain, firstAuthor,
+		summarize, isDue, pool, plain, firstAuthor, named,
 	};
 })();
 

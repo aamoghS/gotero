@@ -26,7 +26,7 @@
 		list.hidden = !io.rows.length;
 		document.l10n.setAttributes(document.getElementById('gotero-title'), 'gotero-confirm-title', { count: io.count });
 		document.getElementById('gotero-sources').textContent = io.sources;
-		const notes = io.errors.map((name) => `${name} failed`);
+		const notes = [...io.errors];
 		if (io.failed) notes.unshift(await document.l10n.formatValue('gotero-failed', { count: io.failed }));
 		document.getElementById('gotero-note').textContent = notes.join(', ');
 		document.getElementById('gotero-confirm').getButton('accept').label = io.count ? 'Add' : 'OK';

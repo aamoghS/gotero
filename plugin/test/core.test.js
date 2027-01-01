@@ -578,3 +578,50 @@ describe('runtime helpers', () => {
     expect(await core.pool([], 3, async () => 1)).toEqual([])
   })
 })
+
+describe('editors and translators', () => {
+  const person = (lastName, creatorType) => ({ firstName: 'A', lastName, creatorType })
+
+  test('count only when nobody else is listed', () => {
+    for (const creatorType of ['editor', 'seriesEditor', 'translator', 'contributor']) {
+      expect(core.familyMatches([person('Stranger', 'bookAuthor'), person('Lee', creatorType)], 'Lee')).toBe(false)
+      expect(core.familyMatches([person('Lee', creatorType)], 'Lee')).toBe(true)
+    }
+    expect(core.familyMatches([person('Lee', 'bookAuthor'), person('Stranger', 'editor')], 'Lee')).toBe(true)
+    expect(core.familyMatches([person('Stranger', 'author'), person('Lee', 'inventor')], 'Lee')).toBe(true)
+  })
+
+  test('do not make a title match', () => {
+    const title = 'A chapter on the memory bus'
+    const rows = [row(1, 'title', title), row(1, 'date', '2020')]
+    const theirs = [{ ...by(1, 'Stranger'), creatorType: 'bookAuthor' }, { ...by(1, 'Lee'), creatorType: 'editor' }]
+    const mine = paper({ dois: [], title, year: '2020', creators: [person('Lee', 'author')] })
+    expect(core.decide(mine, core.buildIndex(rows, theirs), {}).action).toBe('add')
+    expect(core.firstAuthor([person('Ed', 'editor'), person('Writer', 'bookAuthor')])).toBe('Writer')
+  })
+})
+
+describe('hostile sizes', () => {
+  test('many DOIs with long bracket runs are trimmed quickly', () => {
+    const html = `doi:10.1234/${')'.repeat(290)} `.repeat(6500)
+    const start = performance.now()
+    expect(core.extractPageDois(html)).toEqual([])
+    expect(performance.now() - start).toBeLessThan(1500)
+  })
+
+  test('trimming keeps only closing brackets that were opened', () => {
+    expect(core.normalizeDoi('10.1000/a(b))))')).toBe('10.1000/a(b)')
+    expect(core.normalizeDoi('10.1000/a).).')).toBe('10.1000/a')
+    expect(core.normalizeDoi('10.1000/[a(b)].')).toBe('10.1000/[a(b)]')
+  })
+
+  test('thousands of planned papers merge quickly', () => {
+    const planned = Array.from({ length: 2000 }, (_, i) => ({
+      item: {},
+      paper: { dois: [`10.1000/p${i}`], puts: [], title: `On the dynamics of systems under varying conditions, part ${i}: a study of methods`, year: '2020' },
+    }))
+    const start = performance.now()
+    expect(core.mergePreprints(planned)).toHaveLength(2000)
+    expect(performance.now() - start).toBeLessThan(1500)
+  })
+})

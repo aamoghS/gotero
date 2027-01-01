@@ -3,6 +3,8 @@
 var GoteroSync = (core, session) => {
 	const ORCID_API = 'https://pub.orcid.org/v3.0';
 	const FIELDS = ['DOI', 'extra', 'title', 'date', 'url', 'archiveID'];
+	// Automatic runs stop looking up a DOI that has failed this often.
+	const MAX_FAILURES = 3;
 
 	class Stopped extends Error {}
 
@@ -16,16 +18,25 @@ var GoteroSync = (core, session) => {
 		checkStopped();
 		const fail = (why) => new Error(`${why}: ${new URL(url).host}`);
 		let reader;
-		const cancel = () => reader?.cancel().catch(() => {});
+		let over = false;
+		const cancel = () => {
+			over = true;
+			reader?.cancel().catch(() => {});
+		};
 		const read = async () => {
-			const response = await fetch(url, { headers: { Accept: accept }, credentials: 'omit', cache: 'no-store' });
-			reader = response.body.getReader();
+			// A hop may be plain http or a private address, so no redirect is followed.
+			const response = await fetch(url, { headers: { Accept: accept }, credentials: 'omit', cache: 'no-store', redirect: 'manual' });
+			reader = response.body?.getReader();
+			// Headers can arrive after the timeout or shutdown has given up on them.
+			if (over) {
+				cancel();
+				throw fail('Timed out');
+			}
 			checkStopped();
+			if (response.type === 'opaqueredirect' || (response.status >= 300 && response.status < 400)) {
+				throw Object.assign(fail('Redirect'), { redirect: true });
+			}
 			if (response.status !== 200) throw fail(`HTTP ${response.status}`);
-			// A redirect must not drop from https to http.
-			const end = new URL(response.url || url);
-			if (end.protocol !== 'https:' && end.protocol !== new URL(url).protocol) throw fail('Redirect');
-			if (!core.parsePageUrl(end.href).url) throw fail('Redirect');
 			const decoder = new TextDecoder();
 			const parts = [];
 			for (let size = 0; ;) {
@@ -55,7 +66,7 @@ var GoteroSync = (core, session) => {
 		return core.parseSearch(JSON.parse(text));
 	}
 
-	// Read both sources. A source that fails is named in errors and does not stop the other.
+	// Read both sources. A source that fails leaves a message in errors and does not stop the other.
 	async function gather(config) {
 		const papers = [];
 		const errors = [];
@@ -66,7 +77,7 @@ var GoteroSync = (core, session) => {
 			catch (e) {
 				checkStopped();
 				Zotero.debug(`gotero: ${name}: ${e}`);
-				errors.push(name);
+				errors.push(e.redirect ? `${name} redirects, use the final address` : `${name} failed`);
 			}
 		};
 		if (config.orcid) {
@@ -101,9 +112,10 @@ var GoteroSync = (core, session) => {
 				AND F.fieldName IN (${FIELDS.map(() => '?').join(',')})`,
 			[userLibrary().libraryID, ...FIELDS]);
 		const creators = await Zotero.DB.queryAsync(
-			`SELECT IC.itemID AS itemID, C.lastName AS lastName, C.fieldMode AS fieldMode
+			`SELECT IC.itemID AS itemID, C.lastName AS lastName, C.fieldMode AS fieldMode, CT.creatorType AS creatorType
 				FROM itemCreators IC
 				JOIN creators C ON C.creatorID = IC.creatorID
+				JOIN creatorTypes CT ON CT.creatorTypeID = IC.creatorTypeID
 				JOIN items I ON I.itemID = IC.itemID
 				WHERE I.libraryID = ?
 				ORDER BY IC.itemID, IC.orderIndex`,
@@ -112,7 +124,7 @@ var GoteroSync = (core, session) => {
 			rows.map((r) => ({
 				itemID: r.itemID, key: r.key, field: r.field, value: r.value, trashed: r.trashed, published: r.published,
 			})),
-			creators.map((r) => ({ itemID: r.itemID, lastName: r.lastName, fieldMode: r.fieldMode })));
+			creators.map((r) => ({ itemID: r.itemID, lastName: r.lastName, fieldMode: r.fieldMode, creatorType: r.creatorType })));
 	}
 
 	function timeLimit(promise, ms) {
@@ -157,14 +169,19 @@ var GoteroSync = (core, session) => {
 		throw failure ?? new Error('Not found');
 	}
 
-	async function plan(config, data) {
+	async function plan(config, data, { manual = false } = {}) {
 		await Zotero.Schema.schemaUpdatePromise;
 		userLibrary();
 		const { papers, errors } = await gather(config);
 		checkStopped();
 		const index = await libraryIndex();
-		const result = { add: [], mark: [], review: [], seen: [], rejected: [], failed: 0, errors };
+		const result = { add: [], mark: [], review: [], seen: [], rejected: [], failed: [], failures: { ...data.failures }, errors };
 		const family = core.foldName(config.family);
+		const dead = (doi) => result.failures[doi.toLowerCase()] >= MAX_FAILURES;
+		// A record without authors proves nothing, so only one with authors is remembered as a stranger's.
+		const reject = (paper, creators) => {
+			if (core.named(creators).length) result.rejected.push(...paper.dois);
+		};
 
 		// Sorts one paper into the result. Returns false when it still needs to be added.
 		const sort = (paper, item) => {
@@ -173,9 +190,7 @@ var GoteroSync = (core, session) => {
 			if (action === 'add' || (action === 'review' && !item && paper.dois.length)) return false;
 			if (action === 'review') result.review.push({ paper: { ...paper, title: paper.title || entry.title }, entry });
 			else if (action !== 'mark') result.seen.push({ paper, entry });
-			else if (paper.page && !core.familyMatches(entry.creators, config.family)) {
-				result.rejected.push(...paper.dois);
-			}
+			else if (paper.page && !core.familyMatches(entry.creators, config.family)) reject(paper, entry.creators);
 			else if (!result.mark.some((m) => m.entry.itemID === entry.itemID)) {
 				result.mark.push({ paper: { ...paper, title: paper.title || item?.title || entry.title }, entry });
 			}
@@ -187,6 +202,7 @@ var GoteroSync = (core, session) => {
 			if (sort(paper)) continue;
 			// Found on the page before and by someone else: do not look it up again.
 			if (paper.page && paper.dois.every((doi) => data.rejected[doi.toLowerCase()] === family)) continue;
+			if (!manual && paper.dois.length && paper.dois.every(dead)) continue;
 			unknown.push(paper);
 		}
 
@@ -195,13 +211,17 @@ var GoteroSync = (core, session) => {
 		const planned = [];
 		for (const [i, { value: item, error }] of looked.entries()) {
 			const paper = unknown[i];
+			for (const doi of paper.dois.map((d) => d.toLowerCase())) {
+				if (error) result.failures[doi] = (result.failures[doi] ?? 0) + 1;
+				else delete result.failures[doi];
+			}
 			if (error) {
 				Zotero.debug(`gotero: ${paper.dois[0] ?? paper.title}: ${error}`);
-				result.failed++;
+				result.failed.push(paper);
 				continue;
 			}
 			if (paper.page && !core.familyMatches(item.creators, config.family)) {
-				result.rejected.push(...paper.dois);
+				reject(paper, item.creators);
 				continue;
 			}
 			// The title is now known, so a copy without a DOI can be found.
@@ -242,10 +262,11 @@ var GoteroSync = (core, session) => {
 		checkStopped();
 		const { libraryID } = userLibrary();
 		const index = await libraryIndex();
-		const counts = { added: 0, marked: 0, failed: planned.failed, review: 0, fresh: [] };
+		const counts = { added: 0, marked: 0, failed: planned.failed.length, review: 0, fresh: [], titles: [] };
 		const review = [...planned.review];
 		const family = core.foldName(config.family);
 		for (const doi of planned.rejected) store.data.rejected[doi.toLowerCase()] = family;
+		store.data.failures = planned.failures;
 		for (const { paper, entry } of planned.seen) remember(store.data, paper, entry);
 
 		for (const { paper, item: json } of [...planned.mark, ...planned.add]) {
@@ -256,6 +277,7 @@ var GoteroSync = (core, session) => {
 				if (action === 'mark') {
 					await mark(entry.itemID);
 					counts.marked++;
+					counts.titles.push(entry.title || paper.title || paper.dois[0]);
 					remember(store.data, paper, entry);
 				}
 				else if (action === 'review') review.push({ paper, entry });
@@ -263,6 +285,7 @@ var GoteroSync = (core, session) => {
 				else if (json) {
 					const item = await create(json, libraryID);
 					counts.added++;
+					counts.titles.push(json.title || paper.title || paper.dois[0]);
 					remember(store.data, paper, item);
 				}
 				await store.save();
