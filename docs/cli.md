@@ -232,7 +232,7 @@ If `ZOTERO_GROUP_ID` or `ZOTERO_USER_ID` is set, these commands use that library
 
 ## Output and exit status
 
-The `collections`, `tags`, `upload`, `authorize`, `login`, and `publications` commands and the error messages replace control characters with escapes such as `\x1b`, so a name cannot control your terminal. BibTeX and RIS output is printed as the server sent it.
+The `collections`, `tags`, `upload`, `authorize`, `login`, and `publications` commands and the error messages replace control characters and bidirectional controls with escapes such as `\x1b` or `\u202e`, so a name cannot control your terminal or reorder what you read. BibTeX and RIS output is printed as the server sent it.
 
 | Exit status | Meaning |
 | --- | --- |
