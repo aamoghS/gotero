@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/aamoghS/gotero/v3/internal/term"
 	"github.com/aamoghS/gotero/v3/zotero"
 )
 
@@ -24,8 +25,8 @@ var (
 	zoteroAPI             = "" // "" is the library's default
 	zoteroLocal           = ""
 	stdin       io.Reader = os.Stdin
-	interactive           = func() bool { return isTerminal(os.Stdin) }
-	hideInput             = func() (func(), bool) { return hideEcho(os.Stdin) }
+	interactive           = func() bool { return term.IsTerminal(os.Stdin) }
+	hideInput             = func() (func(), bool) { return term.HideEcho(os.Stdin) }
 	openBrowser           = startBrowser
 )
 

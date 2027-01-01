@@ -1,8 +1,12 @@
 package papers
 
 import (
+	"cmp"
+	"context"
+	"errors"
 	"slices"
 	"strings"
+	"sync"
 )
 
 // Work is one paper a source lists.
@@ -75,4 +79,70 @@ func better(a, b Work) bool {
 		return a.Meta.Title == "" && (b.Meta.Title != "" || a.FromPage && !b.FromPage)
 	}
 	return b.DOI != "" && (a.DOI == "" || a.ID.Preprint && !b.ID.Preprint)
+}
+
+const lookups = 4
+
+// Find lists the papers on the ORCID record and the pages, merged so that each
+// appears once. A source that fails leaves the others, and its error is
+// returned with what they listed. Nothing is requested for bad input. author,
+// a family name, is required with pages.
+func Find(ctx context.Context, orcid string, pages []string, author string) ([]Work, error) {
+	if orcid == "" && len(pages) == 0 {
+		return nil, errors.New("zotero: finding publications needs an ORCID iD or a page URL")
+	}
+	if orcid != "" {
+		var err error
+		if orcid, err = ParseORCID(orcid); err != nil {
+			return nil, err
+		}
+	}
+	for _, p := range pages {
+		if _, err := CheckURL(p); err != nil {
+			return nil, err
+		}
+	}
+	if len(pages) > 0 && Fold(author) == "" {
+		return nil, errors.New("zotero: a publications page needs the author's family name, so that other people's papers are left out")
+	}
+
+	var works []Work
+	var errs []error
+	if orcid != "" {
+		found, err := Works(ctx, orcid)
+		works, errs = found, append(errs, err)
+	}
+	for _, p := range pages {
+		found, err := Page(ctx, p)
+		works, errs = append(works, found...), append(errs, err)
+	}
+	return Merge(works), errors.Join(errs...)
+}
+
+// Resolve fills in the metadata of every work that has a DOI, a few at a time,
+// and returns one error, or nil, for each work.
+func Resolve(ctx context.Context, works []Work) []error {
+	errs := make([]error, len(works))
+	var wg sync.WaitGroup
+	slots := make(chan struct{}, lookups)
+	for i := range works {
+		w := &works[i]
+		if w.DOI == "" {
+			continue
+		}
+		slots <- struct{}{}
+		wg.Go(func() {
+			defer func() { <-slots }()
+			m, err := Lookup(ctx, w.DOI, w.Meta.ItemType)
+			if err != nil {
+				errs[i] = err
+				return
+			}
+			w.Meta = m
+			w.ID.Title, w.ID.Year = Fold(m.Title), cmp.Or(Year(m.Date), w.ID.Year)
+			w.ID.Preprint = m.ItemType == "preprint" || onlyArXiv(w.ID.DOIs)
+		})
+	}
+	wg.Wait()
+	return errs
 }

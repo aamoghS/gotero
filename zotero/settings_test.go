@@ -274,3 +274,34 @@ func TestSettingKeysThatAreNotPlainNamesAreRefusedWithoutARequest(t *testing.T) 
 		}
 	}
 }
+
+func TestSettingsSince(t *testing.T) {
+	rec := &recorder{}
+	env := newEnv(t, rec.wrap(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Last-Modified-Version", "9")
+		writeJSON(w, 200, map[string]any{"tagColors": map[string]any{"value": []any{}, "version": 8}})
+	}))
+	ctx := t.Context()
+	got, v, err := env.Settings(ctx, Since(7))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v != 9 || len(got) != 1 {
+		t.Fatalf("got %v version %d", got, v)
+	}
+	if q := rec.all()[0].Query.Get("since"); q != "7" {
+		t.Fatalf("since = %q, want 7", q)
+	}
+	if _, _, err := env.Settings(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if rec.all()[1].Query.Has("since") {
+		t.Fatal("since sent without Since")
+	}
+	if _, err := env.Setting(ctx, "tagColors", Since(7)); err == nil {
+		t.Fatal("Setting accepted Since")
+	}
+	if rec.count() != 2 {
+		t.Fatalf("%d requests, want 2", rec.count())
+	}
+}

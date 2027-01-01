@@ -228,3 +228,31 @@ func TestVersionsListingsAreConditionalOnTheFirstPageOnly(t *testing.T) {
 	_, err = env.CollectionVersions(ctx, &Params{IfModifiedSinceVersion: 42})
 	requireNotModified(t, err)
 }
+
+func TestCollectionIfModified(t *testing.T) {
+	rec := &recorder{}
+	env := newEnv(t, rec.wrap(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("If-Modified-Since-Version") == "5" {
+			w.WriteHeader(http.StatusNotModified)
+			return
+		}
+		writeJSON(w, 200, map[string]any{"key": "COLL0001", "version": 6, "data": map[string]any{"key": "COLL0001", "name": "Papers"}})
+	}))
+	ctx := t.Context()
+	if _, err := env.CollectionIfModified(ctx, "COLL0001", 5); !errors.Is(err, ErrNotModified) {
+		t.Fatalf("err = %v, want ErrNotModified", err)
+	}
+	col, err := env.CollectionIfModified(ctx, "COLL0001", 4)
+	if err != nil || col.Version != 6 {
+		t.Fatalf("col %+v err %v", col, err)
+	}
+	if _, err := env.Collection(ctx, "COLL0001"); err != nil {
+		t.Fatal(err)
+	}
+	if h := rec.all()[2].Header.Get("If-Modified-Since-Version"); h != "" {
+		t.Fatalf("Collection sent If-Modified-Since-Version %q", h)
+	}
+	if _, err := env.CollectionIfModified(ctx, "..", 1); err == nil {
+		t.Fatal("dot key accepted")
+	}
+}

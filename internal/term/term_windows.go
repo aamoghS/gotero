@@ -1,4 +1,4 @@
-package main
+package term
 
 import (
 	"os"
@@ -7,13 +7,14 @@ import (
 
 var setConsoleMode = syscall.NewLazyDLL("kernel32.dll").NewProc("SetConsoleMode")
 
-func isTerminal(f *os.File) bool {
+// IsTerminal reports whether f is a terminal.
+func IsTerminal(f *os.File) bool {
 	var mode uint32
 	return syscall.GetConsoleMode(syscall.Handle(f.Fd()), &mode) == nil
 }
 
-// hideEcho stops the console showing what is typed until restore is called.
-func hideEcho(f *os.File) (restore func(), ok bool) {
+// HideEcho stops the console showing what is typed until restore is called.
+func HideEcho(f *os.File) (restore func(), ok bool) {
 	const enableEchoInput = 0x4
 	h := syscall.Handle(f.Fd())
 	var mode uint32

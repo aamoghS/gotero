@@ -6,8 +6,10 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -243,65 +245,6 @@ func TestLocalUploadFollowsTheRelativeUploadURL(t *testing.T) {
 	}
 }
 
-func TestSettingsSince(t *testing.T) {
-	rec := &recorder{}
-	env := newEnv(t, rec.wrap(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Last-Modified-Version", "9")
-		writeJSON(w, 200, map[string]any{"tagColors": map[string]any{"value": []any{}, "version": 8}})
-	}))
-	ctx := t.Context()
-	got, v, err := env.Settings(ctx, Since(7))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if v != 9 || len(got) != 1 {
-		t.Fatalf("got %v version %d", got, v)
-	}
-	if q := rec.all()[0].Query.Get("since"); q != "7" {
-		t.Fatalf("since = %q, want 7", q)
-	}
-	if _, _, err := env.Settings(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if rec.all()[1].Query.Has("since") {
-		t.Fatal("since sent without Since")
-	}
-	if _, err := env.Setting(ctx, "tagColors", Since(7)); err == nil {
-		t.Fatal("Setting accepted Since")
-	}
-	if rec.count() != 2 {
-		t.Fatalf("%d requests, want 2", rec.count())
-	}
-}
-
-func TestCollectionIfModified(t *testing.T) {
-	rec := &recorder{}
-	env := newEnv(t, rec.wrap(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("If-Modified-Since-Version") == "5" {
-			w.WriteHeader(http.StatusNotModified)
-			return
-		}
-		writeJSON(w, 200, map[string]any{"key": "COLL0001", "version": 6, "data": map[string]any{"key": "COLL0001", "name": "Papers"}})
-	}))
-	ctx := t.Context()
-	if _, err := env.CollectionIfModified(ctx, "COLL0001", 5); !errors.Is(err, ErrNotModified) {
-		t.Fatalf("err = %v, want ErrNotModified", err)
-	}
-	col, err := env.CollectionIfModified(ctx, "COLL0001", 4)
-	if err != nil || col.Version != 6 {
-		t.Fatalf("col %+v err %v", col, err)
-	}
-	if _, err := env.Collection(ctx, "COLL0001"); err != nil {
-		t.Fatal(err)
-	}
-	if h := rec.all()[2].Header.Get("If-Modified-Since-Version"); h != "" {
-		t.Fatalf("Collection sent If-Modified-Since-Version %q", h)
-	}
-	if _, err := env.CollectionIfModified(ctx, "..", 1); err == nil {
-		t.Fatal("dot key accepted")
-	}
-}
-
 func TestAuthorizeLocalDoesNotRetryTooManyDialogs(t *testing.T) {
 	rec := &recorder{}
 	mux, h := localWriteServer(t, rec, testServerID)
@@ -427,6 +370,80 @@ func TestLocalWriteCredentialsStayOnTheAPIHost(t *testing.T) {
 	for _, hd := range elsewhere {
 		if hd.Get("Zotero-API-Key") != "" || hd.Get("Zotero-Server-ID") != "" {
 			t.Fatalf("local write credentials reached another host: %v", hd)
+		}
+	}
+}
+
+func TestLocalModeFilesComeFromTheFileURLTheAPIRedirectsTo(t *testing.T) {
+	stored := filepath.Join(t.TempDir(), "storage dir", "Local Paper.pdf")
+	if err := os.MkdirAll(filepath.Dir(stored), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(stored, []byte("local pdf bytes"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	slashed := filepath.ToSlash(stored)
+	location := (&url.URL{Scheme: "file", Path: "/" + strings.TrimPrefix(slashed, "/")}).String()
+
+	var redirectTo atomic.Value
+	redirectTo.Store(location)
+	env := newEnvFor(t, Library{Type: UserLibrary, ID: "0"}, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/users/0/items/ATT00001":
+			writeJSON(w, 200, attJSON("ATT00001", "", "Local Paper.pdf", "imported_file", "local pdf bytes"))
+		case "/users/0/items/ATT00001/file":
+			w.Header().Set("Location", redirectTo.Load().(string))
+			w.WriteHeader(http.StatusFound)
+		default:
+			http.NotFound(w, r)
+		}
+	}), WithLocal())
+
+	rc, err := env.File(t.Context(), "ATT00001")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := io.ReadAll(rc)
+	rc.Close()
+	if string(b) != "local pdf bytes" {
+		t.Fatalf("File read %q", b)
+	}
+
+	dir := t.TempDir()
+	p, err := env.Dump(t.Context(), "ATT00001", dir)
+	if err != nil || readFile(t, p) != "local pdf bytes" || filepath.Base(p) != "Local Paper.pdf" {
+		t.Fatalf("Dump = %q, %v", p, err)
+	}
+
+	for _, bad := range []string{"http://127.0.0.1:1/x.pdf", "file://otherhost/share/x.pdf", (&url.URL{Scheme: "file", Path: "/" + strings.TrimPrefix(filepath.ToSlash(dir), "/")}).String()} {
+		redirectTo.Store(bad)
+		if rc, err := env.File(t.Context(), "ATT00001"); err == nil {
+			rc.Close()
+			t.Errorf("File followed a redirect to %q", bad)
+		}
+	}
+}
+
+func TestFileURLPath(t *testing.T) {
+	tests := []struct{ in, want string }{
+		{"file:///home/me/Zotero/storage/ABCD1234/a%20b.pdf", "/home/me/Zotero/storage/ABCD1234/a b.pdf"},
+		{"file://localhost/tmp/a.pdf", "/tmp/a.pdf"},
+	}
+	if runtime.GOOS == "windows" {
+		tests = []struct{ in, want string }{
+			{"file:///C:/Users/me/Zotero/storage/ABCD1234/a%20b.pdf", `C:\Users\me\Zotero\storage\ABCD1234\a b.pdf`},
+			{"file://C:/Users/me/a.pdf", `C:\Users\me\a.pdf`},
+			{"file://localhost/C:/a.pdf", `C:\a.pdf`},
+		}
+	}
+	for _, tt := range tests {
+		if got, err := fileURLPath(tt.in); err != nil || got != tt.want {
+			t.Errorf("fileURLPath(%q) = %q, %v; want %q", tt.in, got, err, tt.want)
+		}
+	}
+	for _, bad := range []string{"", "http://x/a.pdf", "file://server/share/a.pdf", "file:///", "%zz"} {
+		if got, err := fileURLPath(bad); err == nil {
+			t.Errorf("fileURLPath(%q) = %q, want an error", bad, got)
 		}
 	}
 }

@@ -1,6 +1,6 @@
 //go:build darwin || dragonfly || freebsd || linux || netbsd || openbsd
 
-package main
+package term
 
 import (
 	"os"
@@ -13,13 +13,14 @@ func termios(f *os.File, request uintptr, t *syscall.Termios) bool {
 	return errno == 0
 }
 
-func isTerminal(f *os.File) bool {
+// IsTerminal reports whether f is a terminal.
+func IsTerminal(f *os.File) bool {
 	var t syscall.Termios
 	return termios(f, getTermios, &t)
 }
 
-// hideEcho stops the terminal showing what is typed until restore is called.
-func hideEcho(f *os.File) (restore func(), ok bool) {
+// HideEcho stops the terminal showing what is typed until restore is called.
+func HideEcho(f *os.File) (restore func(), ok bool) {
 	var old syscall.Termios
 	if !termios(f, getTermios, &old) {
 		return func() {}, false

@@ -110,16 +110,6 @@ type request struct {
 	noRetry bool
 }
 
-// localWriteKey marks a request context as a local-mode write. authTransport
-// adds the server ID, and leaves out the key when keyless, only for requests
-// to the API host, so neither follows a redirect elsewhere.
-type localWriteKey struct{}
-
-type localWriteInfo struct {
-	serverID string
-	keyless  bool
-}
-
 type meta struct {
 	LastModifiedVersion int
 	TotalResults        int
@@ -158,62 +148,7 @@ func checkKeys(keys ...string) error {
 	return nil
 }
 
-func (c *Client) checkWritable() error {
-	if c.local && !c.localKey.Set() {
-		return ErrReadOnly
-	}
-	return nil
-}
-
 func isRead(method string) bool { return method == http.MethodGet || method == http.MethodHead }
-
-// localServerID returns the Zotero-Server-ID of the desktop app behind the
-// local API, which Zotero 10 requires on every write. It is read from
-// GET /api/ and cached until a write fails with 412; a failure is not cached.
-func (c *Client) localServerID(ctx context.Context) (string, error) {
-	if id := c.cachedServerID(); id != "" {
-		return id, nil
-	}
-	select {
-	case c.serverIDSem <- struct{}{}:
-	case <-ctx.Done():
-		return "", ctx.Err()
-	}
-	defer func() { <-c.serverIDSem }()
-	if id := c.cachedServerID(); id != "" {
-		return id, nil
-	}
-	resp, err := c.do(ctx, request{method: http.MethodGet, path: "/", noRetry: true})
-	if err != nil {
-		return "", fmt.Errorf("zotero: read local server ID: %w", err)
-	}
-	_, _ = io.Copy(io.Discard, io.LimitReader(resp.body, errorBodyLimit))
-	resp.body.Close()
-	id := resp.header.Get("Zotero-Server-ID")
-	if id == "" {
-		return "", errors.New("zotero: local API sent no Zotero-Server-ID; writes need Zotero 10 or later")
-	}
-	c.serverIDMu.Lock()
-	c.serverID = id
-	c.serverIDMu.Unlock()
-	return id, nil
-}
-
-func (c *Client) cachedServerID() string {
-	c.serverIDMu.Lock()
-	defer c.serverIDMu.Unlock()
-	return c.serverID
-}
-
-// forgetServerID drops id from the cache, so the next write looks it up
-// again. A 412 on a local write can mean Zotero now has another server ID.
-func (c *Client) forgetServerID(id string) {
-	c.serverIDMu.Lock()
-	defer c.serverIDMu.Unlock()
-	if c.serverID == id {
-		c.serverID = ""
-	}
-}
 
 // do sends r, waiting out any server backoff first and retrying 429 and 503
 // responses. A non-2xx final status becomes an *APIError. On success the
