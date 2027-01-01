@@ -23,6 +23,10 @@ go install github.com/aamoghS/gotero/v3/cmd/gotero@latest
 
 ## Get an API key
 
+The easy way for the command line tool is [`gotero login`](cli.md#login). It gets the key in your browser and remembers it.
+
+A program of your own needs the key and your user ID.
+
 1. Open the [API keys page](https://www.zotero.org/settings/keys) on zotero.org and sign in.
 2. Create a key. Allow write access only if your program writes to the library.
 3. Note your numeric user ID, which the same page shows.

@@ -53,6 +53,9 @@ gotero items -q ocean -limit 50
 gotero export -output-dir ./pdfs "Thesis"
 ```
 
+- `gotero login` signs you in through the browser and remembers the API key.
+- `gotero publications sync` finds your papers and adds them to My Publications, which is public.
+
 ## Documentation
 
 - [Documentation home](https://aamoghs.github.io/gotero/)
