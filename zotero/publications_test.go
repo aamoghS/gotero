@@ -553,3 +553,58 @@ func TestSyncPublicationsPrefersTheItemWithTheDOI(t *testing.T) {
 		t.Fatalf("marked %+v, wrote %v", rep.Marked, z.written)
 	}
 }
+
+// The user's own paper must not be added again because a name is written
+// differently, and a name that is only similar proves nothing.
+func TestSyncPublicationsNamesWrittenDifferently(t *testing.T) {
+	person := func(family string, extra ...string) map[string]any {
+		p := map[string]any{"given": "Jane", "family": family}
+		for i := 0; i < len(extra); i += 2 {
+			p[extra[i]] = extra[i+1]
+		}
+		return p
+	}
+	named := func(name string) []any { return []any{map[string]any{"creatorType": "author", "name": name}} }
+	const title = "Deep learning: a survey"
+	for name, tt := range map[string]struct {
+		record map[string]any // the author on the DOI record, if it has one
+		item   []any          // the creators of the library item
+		author string
+		want   string // added, marked or skipped
+	}{
+		"record with a single name":  {map[string]any{"literal": "Jane Doe"}, by("Doe"), "", "marked"},
+		"umlaut spelled out":         {person("Mueller"), by("Müller"), "", "skipped"},
+		"umlaut in the record":       {person("Müller"), by("Mueller"), "", "skipped"},
+		"particle left off the item": {person("van der Berg"), by("Berg"), "", "skipped"},
+		"particle only on the item":  {person("Berg"), by("van der Berg"), "", "skipped"},
+		"particle in its own field":  {person("Berg", "non-dropping-particle", "van der"), by("van der Berg"), "", "marked"},
+		"dropping particle":          {person("Beethoven", "dropping-particle", "van"), by("van Beethoven"), "", "marked"},
+		"particle with a hyphen":     {person("Kindi", "non-dropping-particle", "al-"), by("al-Kindi"), "", "marked"},
+		"-author spelled out":        {nil, by("Müller"), "Mueller", "skipped"},
+		"two different groups":       {map[string]any{"literal": "CMS Collaboration"}, named("ATLAS Collaboration"), "", "added"},
+		"a different name":           {person("Doe"), by("Smith"), "", "added"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			csl := map[string]any{"type": "journal-article", "title": title, "issued": map[string]any{"date-parts": []any{[]any{2020}}}}
+			if tt.record != nil {
+				csl["author"] = []any{tt.record}
+			}
+			record, err := json.Marshal(csl)
+			if err != nil {
+				t.Fatal(err)
+			}
+			serveSources(t, &sources{orcid: orcidRecord(orcidPaper{kind: "journal-article", title: title, year: "2020", dois: []string{"10.1000/mine"}}),
+				csl: map[string]string{"10.1000/mine": string(record)}})
+			z := &fakeZotero{top: []any{libraryItem("ITEMKEY1", 4, map[string]any{"title": title, "date": "2020", "creators": tt.item})}}
+			rep, err := syncEnv(t, z).SyncPublications(t.Context(), PublicationOptions{ORCID: testORCID, Author: tt.author})
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := map[string]int{"added": len(rep.Added), "marked": len(rep.Marked), "skipped": len(rep.Skipped)}
+			wrote := map[string]int{"added": 1, "marked": 1, "skipped": 0}
+			if got[tt.want] != 1 || got["added"]+got["marked"]+got["skipped"] != 1 || len(z.written) != wrote[tt.want] {
+				t.Fatalf("want one paper %s, got %+v", tt.want, rep)
+			}
+		})
+	}
+}

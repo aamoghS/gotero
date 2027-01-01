@@ -76,6 +76,39 @@ func (m Meta) SharesCreator(o Meta) bool {
 	})
 }
 
+// SimilarCreator reports whether m and o have authors whose family names may be
+// one name written two ways: an umlaut spelled out, or one name being the last
+// words of the other, as when a particle is left off. Equal names are similar.
+func (m Meta) SimilarCreator(o Meta) bool {
+	return slices.ContainsFunc(m.Authors(), func(a Creator) bool {
+		return slices.ContainsFunc(o.Authors(), func(b Creator) bool {
+			short, long := looseFamily(a), looseFamily(b)
+			if len(short) > len(long) {
+				short, long = long, short
+			}
+			return len(short) > 0 && slices.Equal(short, long[len(long)-len(short):])
+		})
+	})
+}
+
+var umlauts = strings.NewReplacer("ae", "a", "oe", "o", "ue", "u")
+
+// looseFamily is the words of c's family name, or of all of a single name,
+// folded so that "Mueller" and "Müller" agree.
+func looseFamily(c Creator) []string {
+	family := c.Last
+	if c.Name != "" {
+		family, _, _ = strings.Cut(c.Name, ",")
+	}
+	var words []string
+	for _, w := range strings.Fields(family) {
+		if w = umlauts.Replace(Fold(w)); w != "" {
+			words = append(words, w)
+		}
+	}
+	return words
+}
+
 // Merge folds works that are the same paper into one. The record that says
 // most is kept, and of two that were looked up, the published version.
 func Merge(works []Work) []Work {

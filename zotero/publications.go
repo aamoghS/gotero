@@ -57,7 +57,8 @@ type PublicationReport struct {
 //
 // An item that shares only the title with a paper is marked only when one of
 // its creators has the family name of an author of the paper, or Author.
-// Otherwise the paper is added, or skipped when there is no name to compare.
+// Otherwise the paper is added, or skipped when there is no name to compare or
+// the names are only similar.
 //
 // Metadata comes from doi.org. No Zotero key is sent to it, to ORCID, or to a
 // page. A paper that fails is reported in PublicationReport.Failed and the
@@ -213,8 +214,14 @@ func paperID(it Item) papers.ID {
 func (s *publicationSync) decide(w papers.Work) (papers.Verdict, int) {
 	return s.plan.Decide(w.ID, func(i int) (same, known bool) {
 		item := papers.Meta{Creators: creatorsOf(s.items[i])}
-		known = len(item.Creators) > 0 && (len(w.Meta.Creators) > 0 || s.author != "")
-		return item.SharesCreator(w.Meta) || item.HasCreator(s.author), known
+		// Compared both ways, as either side may write a name as one.
+		same = item.SharesCreator(w.Meta) || w.Meta.SharesCreator(item) || item.HasCreator(s.author)
+		// Names that are only similar show neither that it is the paper nor that
+		// it is not.
+		given := papers.Meta{Creators: []papers.Creator{{Last: s.author}}}
+		known = len(item.Creators) > 0 && (len(w.Meta.Creators) > 0 || s.author != "") &&
+			!item.SimilarCreator(w.Meta) && !item.SimilarCreator(given)
+		return same, known
 	})
 }
 

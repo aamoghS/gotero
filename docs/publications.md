@@ -62,7 +62,7 @@ Repeat `-url` for more pages. You can use `-url` and `-orcid` together, and each
 
 Papers are matched by DOI. A paper with no DOI is matched by title and year. A preprint and its published version count as one paper, and the published version is preferred.
 
-A title alone does not make an item public. When no DOI ties an item of your library to a paper, the item is marked only if one of its authors has the family name of an author on the paper's DOI record, or your `-author` name. Otherwise the paper is added as a new item. It is skipped when there is no name to compare: the item has no creators, or the paper has no DOI record and you gave no `-author`.
+A title alone does not make an item public. When no DOI ties an item of your library to a paper, the item is marked only if one of its authors has the family name of an author on the paper's DOI record, or your `-author` name. Otherwise the paper is added as a new item. It is skipped when there is no name to compare: the item has no creators, or the paper has no DOI record and you gave no `-author`. It is also skipped when the names are only similar, such as Mueller and Müller, or Berg and van der Berg.
 
 Details come from the DOI record at doi.org. A paper with no DOI gets the title, type, year and link from ORCID.
 

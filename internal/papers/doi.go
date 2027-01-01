@@ -85,10 +85,32 @@ func textOf(v any) string {
 }
 
 type cslPerson struct {
-	Family  text `json:"family"`
-	Given   text `json:"given"`
-	Literal text `json:"literal"`
-	Name    text `json:"name"`
+	Family      text `json:"family"`
+	Given       text `json:"given"`
+	Literal     text `json:"literal"`
+	Name        text `json:"name"`
+	NonDropping text `json:"non-dropping-particle"`
+	Dropping    text `json:"dropping-particle"`
+}
+
+// familyName is the family name with the particles CSL holds apart, as in
+// "van der Berg" and "al-Kindi".
+func (p cslPerson) familyName() string {
+	family := PlainText(string(p.Family))
+	if family == "" {
+		return ""
+	}
+	// The order is dropping, non-dropping, family, so the inner one goes first.
+	for _, particle := range []text{p.NonDropping, p.Dropping} {
+		switch s := PlainText(string(particle)); {
+		case s == "":
+		case strings.HasSuffix(s, "-"), strings.HasSuffix(s, "'"), strings.HasSuffix(s, "’"):
+			family = s + family
+		default:
+			family = s + " " + family
+		}
+	}
+	return family
 }
 
 type cslDate struct {
@@ -186,7 +208,7 @@ func (c *csl) meta(doi, hint string) Meta {
 
 	creators := func(people []cslPerson, kind string) {
 		for _, p := range people {
-			given, family := PlainText(string(p.Given)), PlainText(string(p.Family))
+			given, family := PlainText(string(p.Given)), p.familyName()
 			if given != "" && family != "" {
 				m.Creators = append(m.Creators, Creator{Type: kind, First: given, Last: family})
 			} else if name := PlainText(cmp.Or(string(p.Literal), string(p.Name), family, given)); name != "" {
