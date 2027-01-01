@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/aamoghS/gotero/v3/internal/retry"
 	"github.com/aamoghS/gotero/v3/internal/secret"
 )
 
@@ -184,6 +185,6 @@ func New(lib Library, apiKey string, opts ...Option) (*Client, error) {
 
 	return &Client{
 		lib: lib, base: base, host: u.Host, scheme: u.Scheme, apiKey: secret.NewSecret(apiKey), hc: &wrapped,
-		local: cfg.local, localKey: secret.NewSecret(cfg.localKey), serverIDSem: make(chan struct{}, 1), maxRetries: cfg.maxRetries, concurrency: cfg.concurrency, maxBody: maxBodyBytes, log: cfg.log, now: time.Now, sleep: sleepContext,
+		local: cfg.local, localKey: secret.NewSecret(cfg.localKey), serverIDSem: make(chan struct{}, 1), maxRetries: cfg.maxRetries, concurrency: cfg.concurrency, maxBody: maxBodyBytes, log: cfg.log, now: time.Now, sleep: retry.Sleep,
 	}, nil
 }

@@ -12,6 +12,8 @@ import (
 	"net/url"
 	"strconv"
 	"time"
+
+	"github.com/aamoghS/gotero/v3/internal/retry"
 )
 
 // The service roots, replaced by tests.
@@ -19,7 +21,7 @@ var (
 	ORCIDURL = "https://pub.orcid.org"
 	DOIURL   = "https://doi.org"
 	// Sleep waits before a retry.
-	Sleep = sleep
+	Sleep = retry.Sleep
 )
 
 const (
@@ -29,17 +31,6 @@ const (
 	maxRedirects = 5
 	timeout      = time.Minute
 )
-
-func sleep(ctx context.Context, d time.Duration) error {
-	t := time.NewTimer(d)
-	defer t.Stop()
-	select {
-	case <-t.C:
-		return nil
-	case <-ctx.Done():
-		return ctx.Err()
-	}
-}
 
 type response struct {
 	status int

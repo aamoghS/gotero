@@ -13,18 +13,12 @@ import (
 	"unicode"
 
 	"github.com/aamoghS/gotero/v3/internal/papers"
+	"github.com/aamoghS/gotero/v3/internal/retry"
 	"github.com/aamoghS/gotero/v3/zotero"
 )
 
 // wait pauses between the runs of -every. Tests replace it.
-var wait = func(ctx context.Context, d time.Duration) error {
-	select {
-	case <-time.After(d):
-		return nil
-	case <-ctx.Done():
-		return ctx.Err()
-	}
-}
+var wait = retry.Sleep
 
 var errPapersFailed = errors.New("publications failed")
 

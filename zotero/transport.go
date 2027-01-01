@@ -29,17 +29,6 @@ func defaultTransport() http.RoundTripper {
 	return t
 }
 
-func sleepContext(ctx context.Context, d time.Duration) error {
-	t := time.NewTimer(d)
-	defer t.Stop()
-	select {
-	case <-t.C:
-		return nil
-	case <-ctx.Done():
-		return ctx.Err()
-	}
-}
-
 // authTransport adds credentials to requests for the API host only. Because
 // the headers are added per round trip on a clone, a redirect to another host
 // never inherits them.

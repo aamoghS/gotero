@@ -27,6 +27,7 @@ The library is the package `zotero`, in the `zotero` folder. The root folder is 
 | `internal/papers` | Finding papers on ORCID, doi.org and web pages |
 | `internal/term` | Telling a terminal from a pipe, and hiding typed input |
 | `internal/filestore` | Safe writes to disk, the manifest, and file names |
+| `internal/retry` | The wait between attempts |
 | `internal/secret` | API key redaction |
 | `internal/jsonobj` | JSON that keeps unknown fields |
 | `cmd/gotero` | The command line tool |
