@@ -12,7 +12,7 @@
 		"zotero": {
 			"id": "gotero@aamoghs.github.io",
 			"update_url": "https://aamoghs.github.io/gotero/updates.json",
-			"strict_min_version": "11.0",
+			"strict_min_version": "10.0",
 			"strict_max_version": "11.*"
 		}
 	}

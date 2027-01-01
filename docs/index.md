@@ -54,6 +54,7 @@ for item, err := range c.Top(nil).All(ctx) {
 - [My Publications](publications.md) find your papers, add them, keep them in sync
 - [Errors](errors.md) sentinels, rate limits, retries
 - [Command line](cli.md) commands, flags, exit status
+- [Zotero plugin](plugin.md) add your papers to My Publications
 - [Contributing](contributing.md) layout, checks, releases
 
 </div>

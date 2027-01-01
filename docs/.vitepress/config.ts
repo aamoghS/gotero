@@ -34,6 +34,7 @@ export default defineConfig({
         items: [
           { text: 'Errors', link: '/errors' },
           { text: 'Command line', link: '/cli' },
+          { text: 'Zotero plugin', link: '/plugin' },
         ],
       },
       {
