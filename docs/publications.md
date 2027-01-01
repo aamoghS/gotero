@@ -48,7 +48,7 @@ Limits:
 - The tool obeys `robots.txt`. A page that is blocked or asks for a captcha cannot be read.
 - Google Scholar cannot be read. Use ORCID or your own page.
 
-Repeat `-url` for more pages. You can use `-url` and `-orcid` together, and each paper is added once.
+Repeat `-url` for more pages. You can use `-url` and `-orcid` together, and each paper is added once. Both are remembered with `-author` after a sync. Giving `-orcid` or `-url` again replaces what was saved.
 
 ## What a sync does
 
