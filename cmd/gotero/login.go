@@ -239,16 +239,15 @@ func logoutCmd(ctx context.Context, g *globals, args []string, out io.Writer) er
 		fmt.Fprintln(out, "not signed in")
 		return nil
 	}
-	key, hadLocal := saved.APIKey, saved.LocalKey != ""
 	// What was published stays remembered: it is filed by account.
 	if err := saveSettings(settings{Known: saved.Known}); err != nil {
 		return err
 	}
-	if hadLocal {
+	if saved.LocalKey != "" {
 		fmt.Fprintln(g.stderr, "note: the local key is deleted here; to revoke it, remove gotero in Zotero's settings")
 	}
-	if key != "" {
-		switch status, err := revoke(ctx, key); {
+	if saved.APIKey != "" {
+		switch status, err := revoke(ctx, saved.APIKey); {
 		case err != nil:
 			return fmt.Errorf("signed out here, but the key was not revoked: %w; delete it at %s", err, keysPage)
 		case status == http.StatusForbidden:

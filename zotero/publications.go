@@ -73,8 +73,6 @@ func (c *Client) SyncPublications(ctx context.Context, o PublicationOptions) (Pu
 	if err != nil {
 		return rep, errors.Join(sourceErr, err)
 	}
-	s.rep.Known = o.Known
-
 	// Settle what the listing itself answers, then look up only the rest.
 	var pending []papers.Work
 	for _, w := range works {
@@ -152,7 +150,7 @@ func (c *Client) readPublications(ctx context.Context, known []string) (*publica
 			scope += "/" + id
 		}
 	}
-	s := &publicationSync{plan: papers.NewPlan(scope, known)}
+	s := &publicationSync{plan: papers.NewPlan(scope, known), rep: PublicationReport{Known: known}}
 	for it, err := range c.Top(nil).All(ctx) {
 		if err != nil {
 			return nil, err

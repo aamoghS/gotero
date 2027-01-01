@@ -169,11 +169,7 @@ func (c *csl) meta(doi, hint string) Meta {
 	}
 	for _, d := range []cslDate{c.Issued, c.Published, c.PublishedPrint, c.PublishedOnline} {
 		if len(d.Parts) > 0 {
-			var parts []string
-			for _, p := range d.Parts[0] {
-				parts = append(parts, string(p))
-			}
-			if m.Date = isoDate(parts...); m.Date != "" {
+			if m.Date = isoDate(d.Parts[0]...); m.Date != "" {
 				break
 			}
 		}

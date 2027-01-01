@@ -144,7 +144,7 @@ func orcidWork(summaries []orcidSummary) (Work, bool) {
 	slices.SortStableFunc(dois, func(a, b doi) int { return cmp.Compare(a.rank, b.rank) })
 
 	best := summaries[0]
-	m := Meta{ItemType: cmp.Or(orcidTypes[best.Type], "document"), Title: PlainText(best.Title.Title.Value), Date: orcidDate(best), Fields: map[string]string{}}
+	m := Meta{ItemType: cmp.Or(orcidTypes[best.Type], "document"), Title: PlainText(best.Title.Title.Value), Date: isoDate(best.Date.Year.Value, best.Date.Month.Value, best.Date.Day.Value), Fields: map[string]string{}}
 	if u, err := url.Parse(best.URL.Value); err == nil && (u.Scheme == "http" || u.Scheme == "https") {
 		m.URL = best.URL.Value
 	}
@@ -156,24 +156,18 @@ func orcidWork(summaries []orcidSummary) (Work, bool) {
 		if w.DOI == "" {
 			w.DOI = d.value
 		}
-		if low := strings.ToLower(d.value); !slices.Contains(w.ID.DOIs, low) {
-			w.ID.DOIs = append(w.ID.DOIs, low)
-		}
+		w.ID.addDOI(d.value)
 	}
 	w.ID.Preprint = m.ItemType == "preprint" || onlyArXiv(w.ID.DOIs)
 	return w, w.DOI != "" || w.ID.Title != ""
 }
 
-// orcidDate writes the publication date as far as it is known.
-func orcidDate(s orcidSummary) string {
-	return isoDate(s.Date.Year.Value, s.Date.Month.Value, s.Date.Day.Value)
-}
-
-// isoDate joins date parts as YYYY, YYYY-MM or YYYY-MM-DD.
-func isoDate(parts ...string) string {
+// isoDate joins date parts as YYYY, YYYY-MM or YYYY-MM-DD, as far as they are
+// known.
+func isoDate[S ~string](parts ...S) string {
 	var out string
 	for i, p := range parts {
-		n, err := strconv.Atoi(p)
+		n, err := strconv.Atoi(string(p))
 		if err != nil || n <= 0 {
 			break
 		}

@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -200,7 +201,7 @@ func (z *fakeZoteroWeb) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 func (z *fakeZoteroWeb) requests() []seen {
 	z.mu.Lock()
 	defer z.mu.Unlock()
-	return append([]seen(nil), z.reqs...)
+	return slices.Clone(z.reqs)
 }
 
 func (z *fakeZoteroWeb) writtenTitles() []string {
@@ -265,5 +266,5 @@ func (s *fakeSources) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 func (s *fakeSources) requests() []string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return append([]string(nil), s.reqs...)
+	return slices.Clone(s.reqs)
 }

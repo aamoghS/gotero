@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -92,18 +93,13 @@ func (g *globals) useSaved() error {
 	if err != nil {
 		return err
 	}
-	switch {
-	case g.local:
-		if g.localKey == "" {
-			g.localKey = s.LocalKey
-		}
-	default:
-		if g.apiKey == "" {
-			g.apiKey = s.APIKey
-		}
-		if g.user == "" && g.group == "" {
-			g.user = s.UserID
-		}
+	if g.local {
+		g.localKey = cmp.Or(g.localKey, s.LocalKey)
+		return nil
+	}
+	g.apiKey = cmp.Or(g.apiKey, s.APIKey)
+	if g.group == "" {
+		g.user = cmp.Or(g.user, s.UserID)
 	}
 	return nil
 }

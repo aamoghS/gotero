@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -134,9 +135,7 @@ func (z *fakeZotero) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 func libraryItem(key string, version int, data map[string]any) any {
 	d := map[string]any{"key": key, "version": version, "itemType": "journalArticle"}
-	for k, v := range data {
-		d[k] = v
-	}
+	maps.Copy(d, data)
 	return map[string]any{"key": key, "version": version, "data": d}
 }
 

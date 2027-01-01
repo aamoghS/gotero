@@ -1,7 +1,6 @@
 package main
 
 import (
-	"cmp"
 	"context"
 	"crypto/hmac"
 	"crypto/rand"
@@ -18,7 +17,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -53,7 +52,7 @@ func signatureBase(method, uri string, params url.Values) string {
 			pairs = append(pairs, [2]string{escape(name), escape(v)})
 		}
 	}
-	slices.SortFunc(pairs, func(a, b [2]string) int { return cmp.Or(cmp.Compare(a[0], b[0]), cmp.Compare(a[1], b[1])) })
+	slices.SortFunc(pairs, func(a, b [2]string) int { return slices.Compare(a[:], b[:]) })
 	joined := make([]string, len(pairs))
 	for i, p := range pairs {
 		joined[i] = p[0] + "=" + p[1]
@@ -134,16 +133,10 @@ func oauthLogin(ctx context.Context, stderr io.Writer, clientKey, clientSecret s
 
 	// The callback sends the verifier, or "" when access was not given.
 	answer := make(chan string, 1)
-	var once sync.Once
+	var answered atomic.Bool // only the first callback counts
 	srv := &http.Server{ReadHeaderTimeout: 10 * time.Second, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()
-		if r.Method != http.MethodGet || r.URL.Path != path || q.Get("oauth_token") != token {
-			http.NotFound(w, r)
-			return
-		}
-		first := false
-		once.Do(func() { first = true })
-		if !first {
+		if r.Method != http.MethodGet || r.URL.Path != path || q.Get("oauth_token") != token || answered.Swap(true) {
 			http.NotFound(w, r)
 			return
 		}

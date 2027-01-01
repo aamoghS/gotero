@@ -33,13 +33,18 @@ func (a ID) Same(b ID) bool {
 	return (len(a.DOIs) == 0 || len(b.DOIs) == 0) && (a.Year == b.Year || a.Year == "" || b.Year == "")
 }
 
+// addDOI records doi once, in lower case. "" is ignored.
+func (a *ID) addDOI(doi string) {
+	if doi = strings.ToLower(doi); doi != "" && !slices.Contains(a.DOIs, doi) {
+		a.DOIs = append(a.DOIs, doi)
+	}
+}
+
 // Merge returns a with the DOIs of b added.
 func (a ID) Merge(b ID) ID {
 	a.DOIs = slices.Clone(a.DOIs)
 	for _, d := range b.DOIs {
-		if !slices.Contains(a.DOIs, d) {
-			a.DOIs = append(a.DOIs, d)
-		}
+		a.addDOI(d)
 	}
 	if a.Title == "" {
 		a.Title, a.Preprint = b.Title, b.Preprint
@@ -109,26 +114,21 @@ func ArXivDOI(s string) string {
 // place an item keeps a DOI or an arXiv id.
 func ItemID(itemType, title, date, doi, extra, link, archiveID string) ID {
 	id := ID{Title: Fold(PlainText(title)), Year: Year(date)}
-	add := func(d string) {
-		if d = strings.ToLower(d); d != "" && !slices.Contains(id.DOIs, d) {
-			id.DOIs = append(id.DOIs, d)
-		}
-	}
-	add(CleanDOI(doi))
+	id.addDOI(CleanDOI(doi))
 	for line := range strings.Lines(extra) {
 		name, value, _ := strings.Cut(strings.TrimSpace(line), ":")
 		switch strings.ToLower(name) {
 		case "doi":
-			add(CleanDOI(value))
+			id.addDOI(CleanDOI(value))
 		case "arxiv":
 			if f := strings.Fields(value); len(f) > 0 {
-				add(ArXivDOI("arXiv:" + f[0]))
+				id.addDOI(ArXivDOI("arXiv:" + f[0]))
 			}
 		}
 	}
-	add(CleanDOI(link))
-	add(ArXivDOI(link))
-	add(ArXivDOI(archiveID))
+	id.addDOI(CleanDOI(link))
+	id.addDOI(ArXivDOI(link))
+	id.addDOI(ArXivDOI(archiveID))
 	id.Preprint = itemType == "preprint" || onlyArXiv(id.DOIs)
 	return id
 }
