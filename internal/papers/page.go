@@ -43,6 +43,7 @@ func Page(ctx context.Context, raw string) ([]Work, error) {
 	if err != nil {
 		return nil, err
 	}
+	ctx = withChain(ctx) // robots.txt, the page and their redirects
 	if err := allowed(ctx, u); err != nil {
 		return nil, err
 	}

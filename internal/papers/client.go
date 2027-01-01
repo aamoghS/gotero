@@ -40,9 +40,13 @@ type response struct {
 
 // get fetches target, retrying 429 and 503 after Retry-After. A status other
 // than 200 is not an error. A body over limit bytes is. check, when set, must
-// accept every redirect target.
+// accept every redirect target. A private address is reached only when target,
+// or the URL ctx already fetches for, is on one.
 func get(ctx context.Context, target, accept string, limit int64, check func(context.Context, *url.URL) error) (*response, error) {
-	hc := &http.Client{Timeout: timeout, CheckRedirect: redirectPolicy(check)}
+	if ctx.Value(chainKey{}) == nil {
+		ctx = withChain(ctx)
+	}
+	hc := &http.Client{Transport: guard{}, Timeout: timeout, CheckRedirect: redirectPolicy(check)}
 	for attempt := 0; ; attempt++ {
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
 		if err != nil {
