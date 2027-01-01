@@ -31,7 +31,10 @@ type Meta struct {
 }
 
 // Creator is a person, or with Name set anything written as one name.
-type Creator struct{ Type, First, Last, Name string }
+type Creator struct {
+	Type, First, Last, Name string
+	Bare                    string // Last without a particle that the record holds apart
+}
 
 // Authors returns the creators whose paper it is. Editors and the like count only
 // when there is nobody else, as for an edited book.
@@ -62,6 +65,13 @@ func (m Meta) HasCreator(family string) bool {
 		words := strings.Fields(c.Name)
 		return Fold(c.Name) == want || len(words) > 0 && Fold(words[len(words)-1]) == want
 	})
+}
+
+// IsBy is HasCreator for a name the user gave as their own, which may leave out
+// a particle such as "van der".
+func (m Meta) IsBy(family string) bool {
+	want := Fold(family)
+	return m.HasCreator(family) || want != "" && slices.ContainsFunc(m.Authors(), func(c Creator) bool { return Fold(c.Bare) == want })
 }
 
 // SharesCreator reports whether o names an author of m by family name. A name

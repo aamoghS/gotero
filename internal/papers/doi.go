@@ -210,7 +210,11 @@ func (c *csl) meta(doi, hint string) Meta {
 		for _, p := range people {
 			given, family := PlainText(string(p.Given)), p.familyName()
 			if given != "" && family != "" {
-				m.Creators = append(m.Creators, Creator{Type: kind, First: given, Last: family})
+				c := Creator{Type: kind, First: given, Last: family}
+				if bare := PlainText(string(p.Family)); bare != family {
+					c.Bare = bare
+				}
+				m.Creators = append(m.Creators, c)
 			} else if name := PlainText(cmp.Or(string(p.Literal), string(p.Name), family, given)); name != "" {
 				m.Creators = append(m.Creators, Creator{Type: kind, Name: name})
 			}

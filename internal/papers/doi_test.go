@@ -160,6 +160,27 @@ func TestHasCreatorIgnoresEditorsOfSomeoneElsesPaper(t *testing.T) {
 	}
 }
 
+// A record may hold "van der" apart from "Berg"; people give either name.
+func TestIsByTakesTheFamilyNameWithOrWithoutItsParticle(t *testing.T) {
+	for _, field := range []string{"non-dropping-particle", "dropping-particle"} {
+		serve(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			_, _ = w.Write([]byte(`{"type":"article-journal","title":"T","author":[{"given":"Jan","family":"Berg","` + field + `":"van der"}]}`))
+		}))
+		m, err := Lookup(t.Context(), "10.1000/a", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		for name, want := range map[string]bool{"Berg": true, "van der Berg": true, "Goldberg": false, "der Berg": false, "": false} {
+			if got := m.IsBy(name); got != want {
+				t.Errorf("%s: IsBy(%q) = %v", field, name, got)
+			}
+		}
+		if m.HasCreator("Berg") {
+			t.Errorf("%s: another Berg counts as the same person", field)
+		}
+	}
+}
+
 // DataCite answers "article-journal" for datasets and software too.
 func TestLookupTakesTheSourcesHintOnlyForAVagueType(t *testing.T) {
 	serve(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

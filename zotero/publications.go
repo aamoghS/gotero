@@ -104,7 +104,7 @@ func (c *Client) SyncPublications(ctx context.Context, o PublicationOptions) (Pu
 			p := s.describe(w, -1)
 			p.Err = errs[i]
 			s.rep.Failed = append(s.rep.Failed, p)
-		case w.FromPage && !w.Meta.HasCreator(o.Author):
+		case w.FromPage && !w.Meta.IsBy(o.Author):
 			others = append(others, w)
 		default:
 			mine = append(mine, w)
