@@ -117,6 +117,7 @@ type fakeZoteroWeb struct {
 	remember     bool
 	deleteStatus int
 	writeStatus  int
+	readStatus   int // non-zero answers every item listing with this status
 
 	mu      sync.Mutex
 	reqs    []seen
@@ -171,6 +172,8 @@ func (z *fakeZoteroWeb) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		jsonReply(w, map[string]any{"key": "LocalKey987654321", "remember": z.remember})
 	case strings.HasSuffix(path, "/publications/items"):
 		list(z.publications)
+	case r.Method == http.MethodGet && z.readStatus != 0:
+		w.WriteHeader(z.readStatus)
 	case r.Method == http.MethodGet && (strings.HasSuffix(path, "/tags") || strings.HasSuffix(path, "/items/top") || strings.HasSuffix(path, "/items/trash")):
 		list(nil)
 	case r.Method == http.MethodPost && strings.HasSuffix(path, "/items"):

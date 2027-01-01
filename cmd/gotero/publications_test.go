@@ -263,3 +263,12 @@ func TestSyncKeepsWhatChangedWhileItRan(t *testing.T) {
 		t.Errorf("saved %+v, want no key and both accounts' papers", got)
 	}
 }
+
+func TestPublicationsSyncPrintsNoTotalsWhenNothingWasCompared(t *testing.T) {
+	writeConfig(t, useConfig(t), signedIn)
+	serveZotero(t).readStatus = http.StatusForbidden
+	serveSources(t, "First")
+	if code, out, errs := runCLI(t, "publications", "sync", "-orcid", testORCID, "-dry-run"); code != 1 || out != "" {
+		t.Fatalf("exit %d: %q %s", code, out, errs)
+	}
+}

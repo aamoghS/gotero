@@ -133,7 +133,11 @@ func syncOnce(ctx context.Context, g *globals, c *zotero.Client, o zotero.Public
 	}
 	o.Known = saved.Known
 	rep, err := c.SyncPublications(ctx, o)
-	printReport(out, g.stderr, rep, o.DryRun)
+	// With an error and an empty report nothing was compared, so there are no
+	// totals to give.
+	if err == nil || len(rep.Added)+len(rep.Marked)+len(rep.Present)+len(rep.Skipped)+len(rep.Failed) > 0 {
+		printReport(out, g.stderr, rep, o.DryRun)
+	}
 	if !o.DryRun {
 		// Read again: a logout or another sync may have written meanwhile.
 		saved, loadErr := loadSettings()
