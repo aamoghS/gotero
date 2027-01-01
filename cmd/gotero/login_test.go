@@ -1,12 +1,14 @@
 package main
 
 import (
+	"errors"
 	"io"
 	"io/fs"
 	"net/http"
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -230,5 +232,140 @@ func TestLoginKeepsWhatChangedWhileItWaited(t *testing.T) {
 	}
 	if got := readConfig(t, path); got.APIKey != savedKey || len(got.Known) != 1 {
 		t.Errorf("saved %+v", got)
+	}
+}
+
+// deleted lists the keys that were revoked.
+func deleted(z *fakeZoteroWeb) []string {
+	var keys []string
+	for _, r := range z.requests() {
+		if r.method == http.MethodDelete && r.path == "/keys/current" {
+			keys = append(keys, r.key)
+		}
+	}
+	return keys
+}
+
+// breakSettings puts a directory where the settings file goes, so that it can
+// be neither read nor replaced.
+func breakSettings(t *testing.T, path string) {
+	_ = os.Remove(path)
+	if err := os.MkdirAll(path, 0o700); err != nil {
+		t.Error(err)
+	}
+}
+
+func TestLoginRevokesAKeyItCannotSave(t *testing.T) {
+	for name, tt := range map[string]struct {
+		deleteStatus int
+		want         string
+	}{
+		"revoked":     {0, "is revoked"},
+		"not revoked": {http.StatusInternalServerError, "/settings/keys"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			path := useConfig(t)
+			z := serveZotero(t)
+			z.deleteStatus = tt.deleteStatus
+			set(t, &openBrowser, func(string) error { breakSettings(t, path); return nil })
+			set[io.Reader](t, &stdin, strings.NewReader(savedKey+"\n"))
+			code, out, errs := runCLI(t, "login")
+			if code != 1 || !slices.Equal(deleted(z), []string{savedKey}) || !strings.Contains(errs, tt.want) || strings.Contains(out+errs, savedKey) {
+				t.Fatalf("exit %d, revoked %d: %s%s", code, len(deleted(z)), out, errs)
+			}
+		})
+	}
+	t.Run("a key from the environment", func(t *testing.T) {
+		path := useConfig(t)
+		z := serveZotero(t)
+		t.Setenv("ZOTERO_API_KEY", savedKey)
+		set(t, &openBrowser, func(string) error { breakSettings(t, path); return nil })
+		set[io.Reader](t, &stdin, strings.NewReader(savedKey+"\n"))
+		if code, _, errs := runCLI(t, "login"); code != 1 || len(deleted(z)) != 0 {
+			t.Fatalf("exit %d, revoked %d: %s", code, len(deleted(z)), errs)
+		}
+	})
+	t.Run("local", func(t *testing.T) {
+		path := useConfig(t)
+		z := serveZotero(t)
+		z.authorizing = func() { breakSettings(t, path) }
+		code, out, errs := runCLI(t, "login", "-local")
+		if code != 1 || !strings.Contains(errs, "Zotero's settings") || strings.Contains(out+errs, "LocalKey987654321") {
+			t.Fatalf("exit %d: %s%s", code, out, errs)
+		}
+	})
+}
+
+func TestLoginSettlesTheKeyItReplaces(t *testing.T) {
+	const old = "OldKey123"
+	made := `{"apiKey":"` + old + `","userID":"42","oauth":true}`
+	for name, tt := range map[string]struct {
+		saved, env, flag string
+		deleteStatus     int
+		revoked          bool
+		want             string // on stderr; "" means no warning
+		oauth            bool   // saved afterwards
+	}{
+		"made by gotero":      {saved: made, revoked: true},
+		"pasted":              {saved: `{"apiKey":"` + old + `","userID":"42"}`, want: "still works"},
+		"also in environment": {saved: made, env: old, want: "still works"},
+		"also in a flag":      {saved: made, flag: old, want: "still works"},
+		"revoking fails":      {saved: made, deleteStatus: http.StatusInternalServerError, revoked: true, want: "/settings/keys"},
+		"the same key":        {saved: `{"apiKey":"` + savedKey + `","userID":"42","oauth":true}`, oauth: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			path := useConfig(t)
+			writeConfig(t, path, tt.saved)
+			z := serveZotero(t)
+			z.keys[old] = "42"
+			z.deleteStatus = tt.deleteStatus
+			t.Setenv("ZOTERO_API_KEY", tt.env)
+			set[io.Reader](t, &stdin, strings.NewReader(savedKey+"\n"))
+			args := []string{"login"}
+			if tt.flag != "" {
+				args = []string{"-api-key", tt.flag, "login"}
+			}
+			code, out, errs := runCLI(t, args...)
+			var want []string
+			if tt.revoked {
+				want = []string{old}
+			}
+			if code != 0 || !slices.Equal(deleted(z), want) || !strings.Contains(errs, tt.want) || strings.Contains(out+errs, old) {
+				t.Fatalf("exit %d, revoked %q: %s%s", code, deleted(z), out, errs)
+			}
+			if tt.want == "" && strings.Contains(errs, "replaced") {
+				t.Errorf("warned: %s", errs)
+			}
+			// A pasted key is never marked as one gotero made.
+			if got := readConfig(t, path); got.APIKey != savedKey || got.OAuth != tt.oauth {
+				t.Errorf("saved %+v", got)
+			}
+		})
+	}
+}
+
+func TestLoginChecksWhereToSaveBeforeSigningIn(t *testing.T) {
+	for name, breakIt := range map[string]func(t *testing.T){
+		"no config directory": func(t *testing.T) {
+			set(t, &userConfigDir, func() (string, error) { return "", errors.New("no home") })
+		},
+		"a file in the way": func(t *testing.T) {
+			path := useConfig(t)
+			if err := os.WriteFile(filepath.Dir(path), nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
+		},
+	} {
+		for _, args := range [][]string{{"login"}, {"login", "-local"}} {
+			t.Run(name+" "+strings.Join(args, " "), func(t *testing.T) {
+				breakIt(t)
+				z := serveZotero(t)
+				set(t, &openBrowser, func(u string) error { t.Errorf("opened %s", u); return nil })
+				set[io.Reader](t, &stdin, strings.NewReader(savedKey+"\n"))
+				if code, _, errs := runCLI(t, args...); code != 1 || len(z.requests()) != 0 {
+					t.Fatalf("exit %d, %d requests: %s", code, len(z.requests()), errs)
+				}
+			})
+		}
 	}
 }

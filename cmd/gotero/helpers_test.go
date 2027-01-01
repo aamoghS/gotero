@@ -118,6 +118,7 @@ type fakeZoteroWeb struct {
 	publications []any
 	top          []any // the library's top-level items
 	remember     bool
+	authorizing  func() // run while the user answers Zotero's dialog
 	deleteStatus int
 	writeStatus  int
 	readStatus   int // non-zero answers every item listing with this status
@@ -174,6 +175,9 @@ func (z *fakeZoteroWeb) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	case path == "/" && local:
 	case path == "/local/authorize":
+		if z.authorizing != nil {
+			z.authorizing()
+		}
 		jsonReply(w, map[string]any{"key": "LocalKey987654321", "remember": z.remember})
 	case strings.HasSuffix(path, "/publications/items"):
 		list(z.publications)

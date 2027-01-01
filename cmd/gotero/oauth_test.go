@@ -174,7 +174,7 @@ func TestLoginWithOAuth(t *testing.T) {
 	if !strings.HasSuffix(opened, want) || !strings.Contains(errs, opened) {
 		t.Errorf("opened %q", opened)
 	}
-	if got := readConfig(t, path); got.APIKey != savedKey || got.UserID != "42" || got.Username != "jane" {
+	if got := readConfig(t, path); got.APIKey != savedKey || got.UserID != "42" || got.Username != "jane" || !got.OAuth {
 		t.Errorf("saved %+v", got)
 	}
 	for _, secret := range []string{savedKey, clientSecret, tokenSecret, verifier} {

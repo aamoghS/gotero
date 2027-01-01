@@ -19,6 +19,7 @@ type settings struct {
 	APIKey   string   `json:"apiKey,omitempty"`
 	UserID   string   `json:"userID,omitempty"`
 	Username string   `json:"username,omitempty"`
+	OAuth    bool     `json:"oauth,omitempty"` // gotero made APIKey, so it may revoke it
 	LocalKey string   `json:"localKey,omitempty"`
 	ORCID    string   `json:"orcid,omitempty"`
 	URLs     []string `json:"urls,omitempty"`

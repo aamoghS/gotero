@@ -10,7 +10,9 @@ import (
 	"io/fs"
 	"net/http"
 	"os"
+	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -89,19 +91,29 @@ func loginCmd(ctx context.Context, g *globals, args []string, out io.Writer) err
 	if fs.NArg() != 0 {
 		return errUsage
 	}
-	// A damaged file is reported before the user is asked for anything. What is
-	// saved is read again afterwards, as signing in can take minutes.
-	if _, err := loadSettings(); err != nil {
+	// What would stop the save is reported before the user is asked for
+	// anything. The file is read again afterwards, as signing in can take minutes.
+	path, err := settingsPath()
+	if err != nil {
 		return err
 	}
+	before, err := loadSettings()
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return fmt.Errorf("save settings: %w", err)
+	}
+	// A key from a flag or the environment is never revoked.
+	given := []string{g.apiKey, os.Getenv("ZOTERO_API_KEY")}
 	ask := newPrompter(g.stderr)
 	if g.local {
 		return loginLocal(ctx, g, ask, out)
 	}
 
 	var key, userID, username string
-	var err error
-	if clientKey, clientSecret := oauthClient(); clientKey != "" {
+	clientKey, clientSecret := oauthClient()
+	if clientKey != "" {
 		key, userID, username, err = oauthLogin(ctx, g.stderr, clientKey, clientSecret)
 	} else {
 		key, err = pasteKey(ctx, g.stderr, ask)
@@ -121,17 +133,35 @@ func loginCmd(ctx context.Context, g *globals, args []string, out io.Writer) err
 	}
 
 	saved, err := loadSettings()
+	replaced, replacedByOAuth := saved.APIKey, saved.OAuth
+	if err == nil {
+		if saved.UserID != "" && saved.UserID != userID {
+			saved.ORCID, saved.URLs, saved.Author = "", nil, ""
+		}
+		if key != replaced {
+			saved.APIKey, saved.OAuth = key, clientKey != ""
+		}
+		saved.UserID, saved.Username = userID, username
+		err = saveSettings(saved)
+	}
 	if err != nil {
-		return err
-	}
-	if saved.UserID != "" && saved.UserID != userID {
-		saved.ORCID, saved.URLs, saved.Author = "", nil, ""
-	}
-	saved.APIKey, saved.UserID, saved.Username = key, userID, username
-	if err := saveSettings(saved); err != nil {
+		if key != before.APIKey && key != replaced && !slices.Contains(given, key) {
+			if revoked(ctx, key) {
+				fmt.Fprintln(g.stderr, "note: the key could not be saved, so it is revoked")
+			} else {
+				fmt.Fprintf(g.stderr, "note: the key could not be saved or revoked; delete it at %s\n", keysPage)
+			}
+		}
 		return err
 	}
 	fmt.Fprintf(out, "Signed in as %s.\n", visible(username))
+	switch {
+	case replaced == "" || replaced == key:
+	case !replacedByOAuth || slices.Contains(given, replaced):
+		fmt.Fprintf(g.stderr, "note: the key this one replaced still works; delete it at %s if nothing uses it\n", keysPage)
+	case !revoked(ctx, replaced):
+		fmt.Fprintf(g.stderr, "note: the key this one replaced was not revoked; delete it at %s\n", keysPage)
+	}
 	for _, name := range []string{"ZOTERO_API_KEY", "ZOTERO_USER_ID", "ZOTERO_GROUP_ID"} {
 		if os.Getenv(name) != "" {
 			fmt.Fprintf(g.stderr, "note: %s is set and is used instead of what was just saved\n", name)
@@ -202,11 +232,13 @@ func loginLocal(ctx context.Context, g *globals, ask *prompter, out io.Writer) e
 		return errors.New("Zotero gave a single-use key, which is not worth saving; run 'gotero login -local' again and choose Always Allow")
 	}
 	saved, err := loadSettings()
-	if err != nil {
-		return err
+	if err == nil {
+		saved.LocalKey = k.Key
+		err = saveSettings(saved)
 	}
-	saved.LocalKey = k.Key
-	if err := saveSettings(saved); err != nil {
+	if err != nil {
+		// gotero cannot revoke a local key itself.
+		fmt.Fprintln(g.stderr, "note: the new key was not saved but still works; to revoke it, remove gotero in Zotero's settings")
 		return err
 	}
 	fmt.Fprintln(out, "Saved the local API key. -local commands can now write.")
@@ -264,6 +296,13 @@ func logoutCmd(ctx context.Context, g *globals, args []string, out io.Writer) er
 	}
 	fmt.Fprintln(out, "Signed out.")
 	return nil
+}
+
+// revoked revokes a key that is not kept, and reports whether zotero.org did.
+// An interrupt does not stop it.
+func revoked(ctx context.Context, key string) bool {
+	status, err := revoke(context.WithoutCancel(ctx), key)
+	return err == nil && (status == http.StatusNoContent || status == http.StatusOK)
 }
 
 // revoke deletes key on zotero.org and returns the status it answered.
