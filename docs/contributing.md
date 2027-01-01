@@ -1,6 +1,6 @@
 # Contributing
 
-Report bugs and ask for features on the [issue tracker](https://github.com/aamoghS/gotero/issues).
+Report bugs and ask for features on the [issue tracker](https://github.com/aamoghS/gotero/issues). The same notes are in [CONTRIBUTING.md](https://github.com/aamoghS/gotero/blob/master/CONTRIBUTING.md) in the repository.
 
 ## Repository layout
 
@@ -51,6 +51,13 @@ go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
 ```
 
 `gofmt -l .` must print nothing. CI runs the build and the tests on Linux, macOS, and Windows.
+
+Coverage is measured across packages and uploaded to Coveralls:
+
+```sh
+go test -race -count=1 -covermode=atomic -coverprofile=coverage.out -coverpkg=./... ./...
+go tool cover -func=coverage.out
+```
 
 ## Edit the documentation
 

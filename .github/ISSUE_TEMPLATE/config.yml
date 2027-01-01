@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Documentation
+    url: https://aamoghs.github.io/gotero/
+    about: Guides for the library, CLI, local API, and plugin.
+  - name: Package reference
+    url: https://pkg.go.dev/github.com/aamoghS/gotero/v3
+    about: Go API documentation and examples.
